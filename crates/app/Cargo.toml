@@ -1,0 +1,22 @@
+[package]
+name = "scattershot"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+scattershot-core.workspace = true
+scattershot-render.workspace = true
+arboard.workspace = true
+clap.workspace = true
+eframe.workspace = true
+egui.workspace = true
+image.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+
+[lints]
+workspace = true

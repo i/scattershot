@@ -1,0 +1,8 @@
+# The CI gate lints with `-D warnings`, so the compiler version is part of the
+# contract: every stable release adds lints, and a floating `stable` turns a
+# green build red without anybody touching the code. Bumping this is a
+# deliberate commit that fixes what the new lints find.
+[toolchain]
+channel = "1.98.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

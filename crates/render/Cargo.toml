@@ -1,0 +1,13 @@
+[package]
+name = "scattershot-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+scattershot-core.workspace = true
+ab_glyph.workspace = true
+tiny-skia.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,422 @@
+use std::path::PathBuf;
+
+use egui::{Event, Key, Modifiers, Pos2, vec2};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT as _, Queryable as _},
+};
+use scattershot_core::{NoteTarget, Point, Shape};
+
+use super::Editor;
+use crate::screenshot::Screenshot;
+
+fn harness() -> Harness<'static, Editor> {
+    let (width, height) = (400, 200);
+    let screenshot = Screenshot {
+        path: PathBuf::from("unused.png"),
+        width,
+        height,
+        rgba: vec![255; (width * height * 4) as usize],
+    };
+    let editor = Editor::new(screenshot, std::env::temp_dir());
+    let mut harness = Harness::builder()
+        .with_size(vec2(800.0, 600.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(|ui, editor: &mut Editor| editor.ui(ui), editor);
+    harness.run();
+    harness
+}
+
+fn screen(harness: &Harness<'_, Editor>, x: f32, y: f32) -> Pos2 {
+    harness.state().viewport.view().to_screen(Point::new(x, y))
+}
+
+fn drag(harness: &mut Harness<'_, Editor>, from: Pos2, to: Pos2) {
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.run();
+    harness.hover_at(from + (to - from) / 2.0);
+    harness.run();
+    harness.hover_at(to);
+    harness.run();
+    harness.drop_at(to);
+    harness.run();
+}
+
+/// Clicks the screen point over image pixel `(x, y)`.
+fn click(harness: &mut Harness<'_, Editor>, x: f32, y: f32) {
+    let at = screen(harness, x, y);
+    harness.hover_at(at);
+    harness.drag_at(at);
+    harness.run();
+    harness.drop_at(at);
+    harness.run();
+}
+
+fn type_text(harness: &mut Harness<'_, Editor>, text: &str) {
+    harness.event(Event::Text(text.to_owned()));
+    harness.run();
+}
+
+fn assert_near(actual: Point, expected: Point) {
+    assert!(
+        actual.distance(expected) < 0.5,
+        "expected {expected:?}, got {actual:?}"
+    );
+}
+
+fn shapes(harness: &Harness<'_, Editor>) -> Vec<Shape> {
+    harness
+        .state()
+        .document
+        .annotations()
+        .iter()
+        .map(|annotation| annotation.shape.clone())
+        .collect()
+}
+
+#[test]
+fn drawing_an_arrow_follows_the_drag_in_image_pixels() {
+    let mut harness = harness();
+    harness.key_press(Key::A);
+    harness.run();
+
+    let (from, to) = (screen(&harness, 50.0, 50.0), screen(&harness, 250.0, 120.0));
+    drag(&mut harness, from, to);
+
+    let [Shape::Arrow { from, to }] = shapes(&harness)[..] else {
+        panic!("one arrow, got {:?}", shapes(&harness));
+    };
+    assert_near(from, Point::new(50.0, 50.0));
+    assert_near(to, Point::new(250.0, 120.0));
+}
+
+#[test]
+fn a_click_with_the_note_tool_pins_a_note_and_takes_its_comment() {
+    let mut harness = harness();
+
+    click(&mut harness, 100.0, 80.0);
+    type_text(&mut harness, "Misaligned");
+    harness.key_press(Key::Enter);
+    harness.run();
+
+    let [
+        Shape::Note {
+            target: NoteTarget::Point(pin),
+            ref comment,
+        },
+    ] = shapes(&harness)[..]
+    else {
+        panic!("one pinned note, got {:?}", shapes(&harness));
+    };
+    assert_near(pin, Point::new(100.0, 80.0));
+    assert_eq!(comment, "Misaligned");
+    assert!(
+        harness.state().text_entry.is_none(),
+        "Enter finishes the comment"
+    );
+}
+
+#[test]
+fn clicking_away_from_an_open_comment_closes_it_without_pinning_another() {
+    let mut harness = harness();
+
+    click(&mut harness, 100.0, 80.0);
+    type_text(&mut harness, "Too tight");
+    click(&mut harness, 300.0, 150.0);
+
+    assert_eq!(shapes(&harness).len(), 1);
+    assert!(harness.state().text_entry.is_none());
+}
+
+#[test]
+fn undo_removes_a_drawn_box_and_redo_brings_it_back() {
+    let mut harness = harness();
+    harness.key_press(Key::R);
+    harness.run();
+    let (from, to) = (screen(&harness, 20.0, 20.0), screen(&harness, 120.0, 90.0));
+    drag(&mut harness, from, to);
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert!(shapes(&harness).is_empty());
+
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    harness.run();
+    assert!(matches!(shapes(&harness)[..], [Shape::Box { .. }]));
+}
+
+#[test]
+fn dragging_the_head_of_a_selected_arrow_moves_only_the_head() {
+    let mut harness = harness();
+    harness.key_press(Key::A);
+    harness.run();
+    let (from, to) = (screen(&harness, 50.0, 50.0), screen(&harness, 200.0, 50.0));
+    drag(&mut harness, from, to);
+
+    let (head, moved) = (
+        screen(&harness, 200.0, 50.0),
+        screen(&harness, 200.0, 150.0),
+    );
+    drag(&mut harness, head, moved);
+
+    let [Shape::Arrow { from, to }] = shapes(&harness)[..] else {
+        panic!("one arrow, got {:?}", shapes(&harness));
+    };
+    assert_near(from, Point::new(50.0, 50.0));
+    assert_near(to, Point::new(200.0, 150.0));
+}
+
+#[test]
+fn a_text_mark_finished_blank_is_removed_and_leaves_nothing_to_undo() {
+    let mut harness = harness();
+    harness.key_press(Key::T);
+    harness.run();
+
+    click(&mut harness, 60.0, 60.0);
+    harness.key_press(Key::Enter);
+    harness.run();
+
+    assert!(shapes(&harness).is_empty());
+    assert!(!harness.state().history.can_undo());
+}
+
+#[test]
+fn shift_enter_adds_a_newline_and_enter_finishes_the_comment() {
+    let mut harness = harness();
+    click(&mut harness, 100.0, 80.0);
+    type_text(&mut harness, "First line");
+
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    harness.run();
+    assert!(harness.state().text_entry.is_some());
+    type_text(&mut harness, "Second line");
+    harness.key_press(Key::Enter);
+    harness.run();
+
+    assert!(harness.state().text_entry.is_none());
+    assert!(matches!(
+        shapes(&harness).as_slice(),
+        [Shape::Note { comment, .. }] if comment == "First line\nSecond line"
+    ));
+}
+
+#[test]
+fn escape_finishes_typing_without_deselecting_the_note() {
+    let mut harness = harness();
+    click(&mut harness, 100.0, 80.0);
+    type_text(&mut harness, "Keep selected");
+    let id = harness.state().document.annotations()[0].id;
+
+    harness.key_press(Key::Escape);
+    harness.run();
+
+    assert!(harness.state().text_entry.is_none());
+    assert_eq!(harness.state().selection, Some(id));
+}
+
+#[test]
+fn double_click_with_select_reopens_text_and_undo_restores_the_original() {
+    let mut harness = harness();
+    harness.key_press(Key::T);
+    harness.run();
+    click(&mut harness, 80.0, 60.0);
+    type_text(&mut harness, "Original");
+    harness.key_press(Key::Enter);
+    harness.run();
+    harness.key_press(Key::V);
+    harness.run();
+    harness.run_steps(20);
+
+    click(&mut harness, 84.0, 65.0);
+    click(&mut harness, 84.0, 65.0);
+    assert!(harness.state().text_entry.is_some());
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    harness.run();
+    type_text(&mut harness, "Replacement");
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(matches!(
+        shapes(&harness).as_slice(),
+        [Shape::Text { text, .. }] if text == "Replacement"
+    ));
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert!(matches!(
+        shapes(&harness).as_slice(),
+        [Shape::Text { text, .. }] if text == "Original"
+    ));
+}
+
+#[test]
+fn toolbar_undo_while_typing_removes_the_new_note_and_its_comment() {
+    let mut harness = harness();
+    click(&mut harness, 100.0, 80.0);
+    type_text(&mut harness, "Undo both together");
+    let note = shapes(&harness);
+
+    harness.get_by_label("Undo").click_accesskit();
+    harness.run();
+    assert!(harness.state().text_entry.is_none());
+    assert!(shapes(&harness).is_empty());
+
+    harness.get_by_label("Redo").click_accesskit();
+    harness.run();
+    assert_eq!(shapes(&harness), note);
+}
+
+fn draw_box(harness: &mut Harness<'_, Editor>) {
+    harness.key_press(Key::R);
+    harness.run();
+    let (from, to) = (screen(harness, 20.0, 20.0), screen(harness, 120.0, 90.0));
+    drag(harness, from, to);
+    harness.key_press(Key::V);
+    harness.run();
+}
+
+#[test]
+fn dragging_a_selected_box_moves_it_and_undo_restores_it() {
+    let mut harness = harness();
+    draw_box(&mut harness);
+    let original = shapes(&harness);
+    let (from, to) = (screen(&harness, 70.0, 20.0), screen(&harness, 150.0, 50.0));
+    drag(&mut harness, from, to);
+
+    let [Shape::Box { rect }] = shapes(&harness)[..] else {
+        panic!("one box, got {:?}", shapes(&harness));
+    };
+    assert_near(rect.min(), Point::new(100.0, 50.0));
+    assert_near(rect.max(), Point::new(200.0, 120.0));
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(shapes(&harness), original);
+}
+
+#[test]
+fn undo_mid_drag_cancels_the_move_without_making_it_redoable() {
+    let mut harness = harness();
+    draw_box(&mut harness);
+    let original = shapes(&harness);
+    let (from, to) = (screen(&harness, 70.0, 20.0), screen(&harness, 150.0, 50.0));
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.run();
+    harness.hover_at(to);
+    harness.run();
+    assert_ne!(shapes(&harness), original);
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(shapes(&harness), original);
+    harness.drop_at(to);
+    harness.run();
+
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    harness.run();
+    assert_eq!(shapes(&harness), original);
+}
+
+#[test]
+fn redo_mid_drag_cancels_the_move_and_preserves_the_redo_step() {
+    let mut harness = harness();
+    draw_box(&mut harness);
+    let original = shapes(&harness);
+    let (from, to) = (screen(&harness, 70.0, 20.0), screen(&harness, 150.0, 50.0));
+    drag(&mut harness, from, to);
+    let moved = shapes(&harness);
+    assert_ne!(moved, original);
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(shapes(&harness), original);
+
+    let other = screen(&harness, 110.0, 100.0);
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.run();
+    harness.hover_at(other);
+    harness.run();
+    assert_ne!(shapes(&harness), original);
+
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    harness.run();
+    assert_eq!(shapes(&harness), original);
+    harness.drop_at(other);
+    harness.run();
+
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    harness.run();
+    assert_eq!(shapes(&harness), moved);
+}
+
+#[test]
+fn backspace_edits_the_comment_and_delete_removes_the_selection_after_typing() {
+    let mut harness = harness();
+    click(&mut harness, 100.0, 80.0);
+    type_text(&mut harness, "Notes");
+    harness.key_press(Key::Backspace);
+    harness.run();
+    assert!(matches!(
+        shapes(&harness).as_slice(),
+        [Shape::Note { comment, .. }] if comment == "Note"
+    ));
+
+    harness.key_press(Key::Enter);
+    harness.run();
+    harness.key_press(Key::Delete);
+    harness.run();
+    assert!(shapes(&harness).is_empty());
+}
+
+#[test]
+fn drawing_a_box_past_the_right_edge_clamps_its_corner_to_the_image() {
+    let mut harness = harness();
+    harness.key_press(Key::R);
+    harness.run();
+    let (from, to) = (screen(&harness, 250.0, 20.0), screen(&harness, 450.0, 80.0));
+    drag(&mut harness, from, to);
+
+    let [Shape::Box { rect }] = shapes(&harness)[..] else {
+        panic!("one box, got {:?}", shapes(&harness));
+    };
+    assert_near(rect.min(), Point::new(250.0, 20.0));
+    assert_eq!(rect.max().x, 400.0);
+    assert_near(rect.max(), Point::new(400.0, 80.0));
+}
+
+#[test]
+fn moving_a_box_past_the_edges_keeps_its_size_and_bounds() {
+    let mut harness = harness();
+    draw_box(&mut harness);
+    let (from, to) = (screen(&harness, 70.0, 20.0), screen(&harness, 450.0, -50.0));
+    drag(&mut harness, from, to);
+
+    let [Shape::Box { rect }] = shapes(&harness)[..] else {
+        panic!("one box, got {:?}", shapes(&harness));
+    };
+    assert_near(rect.min(), Point::new(300.0, 0.0));
+    assert_near(rect.max(), Point::new(400.0, 70.0));
+}
+
+#[test]
+fn escape_mid_drag_cancels_a_new_box_without_leaving_an_undo_step() {
+    let mut harness = harness();
+    harness.key_press(Key::R);
+    harness.run();
+    let (from, to) = (screen(&harness, 20.0, 20.0), screen(&harness, 120.0, 90.0));
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.run();
+    harness.hover_at(to);
+    harness.run();
+    assert!(matches!(shapes(&harness).as_slice(), [Shape::Box { .. }]));
+
+    harness.key_press(Key::Escape);
+    harness.run();
+    harness.drop_at(to);
+    harness.run();
+    assert!(shapes(&harness).is_empty());
+    assert!(harness.get_by_label("Undo").accesskit_node().is_disabled());
+}
