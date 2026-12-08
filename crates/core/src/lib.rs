@@ -6,14 +6,16 @@ mod annotation;
 mod color;
 mod document;
 mod geometry;
+mod layer;
 mod layout;
 mod prompt;
 mod spec;
 
 pub use annotation::{Annotation, AnnotationId, NoteTarget, Shape, Style};
 pub use color::Color;
-pub use document::Document;
+pub use document::{Document, Snapshot};
 pub use geometry::{Point, Rect, Size, distance_to_segment};
+pub use layer::{Layer, LayerEdit, LayerId, LayerKind, change_label};
 pub use layout::{ArrowGeometry, NoteLayout, arrow_geometry, note_layout, text_origin};
 pub use prompt::{SavedFiles, prompt_markdown};
 pub use spec::{ImageSpec, MarkSpec, NoteSpec, PixelPoint, PixelRect, Spec, TargetSpec};
