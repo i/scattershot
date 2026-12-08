@@ -2,8 +2,9 @@ use scattershot_core::{
     Annotation, Document, NoteTarget, Point, Rect, Shape, Size, arrow_geometry, note_layout,
     text_origin,
 };
-use tiny_skia::{FillRule, IntSize, LineCap, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
+use tiny_skia::{FillRule, LineCap, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 
+use crate::pixels::Screenshot;
 use crate::sprite::{badge, note_label, paint, text_label};
 
 /// The screenshot with every annotation drawn over it, at the screenshot's
@@ -12,25 +13,12 @@ use crate::sprite::{badge, note_label, paint, text_label};
 /// `rgba` is straight (not premultiplied) RGBA, row-major, four bytes for each
 /// of the document's `width * height` pixels.
 pub fn composite(document: &Document, rgba: &[u8]) -> Pixmap {
-    let mut pixmap = premultiplied(rgba, document.width(), document.height());
+    let mut pixmap = Screenshot::new(document.width(), document.height(), rgba).pixmap();
     let image = document.size();
     for (annotation, number) in document.numbered() {
         draw_annotation(&mut pixmap, annotation, number, image);
     }
     pixmap
-}
-
-fn premultiplied(rgba: &[u8], width: u32, height: u32) -> Pixmap {
-    let size = IntSize::from_wh(width, height).expect("a screenshot has a positive size");
-    let (pixels, _) = rgba.as_chunks::<4>();
-    let data = pixels
-        .iter()
-        .flat_map(|&[red, green, blue, alpha]| {
-            let scale = |channel: u8| ((u16::from(channel) * u16::from(alpha) + 127) / 255) as u8;
-            [scale(red), scale(green), scale(blue), alpha]
-        })
-        .collect();
-    Pixmap::from_vec(data, size).expect("the buffer holds width * height pixels")
 }
 
 fn draw_annotation(pixmap: &mut Pixmap, annotation: &Annotation, number: Option<u32>, image: Size) {
@@ -123,7 +111,7 @@ fn stroke_rect(pixmap: &mut Pixmap, rect: Rect, annotation: &Annotation) {
 
 /// Sprites land on whole pixels, as the editor draws them, so text is not
 /// resampled on the way into the export.
-fn stamp(pixmap: &mut Pixmap, sprite: &Pixmap, origin: Point) {
+pub(crate) fn stamp(pixmap: &mut Pixmap, sprite: &Pixmap, origin: Point) {
     pixmap.draw_pixmap(
         origin.x as i32,
         origin.y as i32,

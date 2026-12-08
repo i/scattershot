@@ -17,6 +17,14 @@ pub struct TextBlock {
     pub size: Size,
 }
 
+pub(crate) fn em_for_line_height(height: f32) -> f32 {
+    let font = &*FONT;
+    let units_per_em = font
+        .units_per_em()
+        .expect("the bundled font has units per em");
+    height * units_per_em / (font.height_unscaled() + font.line_gap_unscaled())
+}
+
 /// Lays `text` out at an em size of `px` pixels. Explicit newlines always
 /// break; with `max_width`, lines also wrap at separators between words.
 /// Leading spaces and extra spaces between words are preserved and can
@@ -85,6 +93,13 @@ pub fn draw(block: &TextBlock, pixmap: &mut Pixmap, x: f32, y: f32, color: Color
             continue;
         };
         let bounds = outline.px_bounds();
+        if bounds.min.x >= pixmap.width() as f32
+            || bounds.min.y >= pixmap.height() as f32
+            || bounds.max.x <= 0.0
+            || bounds.max.y <= 0.0
+        {
+            continue;
+        }
         outline.draw(|column, row, coverage| {
             blend(
                 pixmap,

@@ -71,7 +71,7 @@ pub fn badge(number: u32, style: &Style) -> Pixmap {
     pixmap
 }
 
-fn label(
+pub(crate) fn label(
     text: &str,
     px: f32,
     max_width: Option<f32>,

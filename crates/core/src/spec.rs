@@ -1,10 +1,11 @@
-use crate::{Document, NoteTarget, Point, Rect, Shape};
+use crate::{Document, LayerKind, NoteTarget, Point, Rect, Shape, change_label};
 
-/// Numbered notes and marks rounded to screenshot pixels for the feedback prompt.
+/// Notes, layer changes and marks rounded to screenshot pixels for the feedback prompt.
 #[derive(Debug, PartialEq)]
 pub struct Spec {
     pub image: ImageSpec,
     pub notes: Vec<NoteSpec>,
+    pub changes: Vec<ChangeSpec>,
     /// Arrows, boxes and text: emphasis drawn on the image, with no comment of
     /// their own.
     pub marks: Vec<MarkSpec>,
@@ -27,6 +28,23 @@ pub struct NoteSpec {
 pub enum TargetSpec {
     Point(PixelPoint),
     Region(PixelRect),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct ChangeSpec {
+    pub label: String,
+    pub layer: LayerSpec,
+    /// The layer's position and size in the after image, or `None` if removed.
+    pub after: Option<PixelRect>,
+    /// Replacement text, if the layer was retyped and is still visible.
+    pub text: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct LayerSpec {
+    pub region: PixelRect,
+    /// The original recognized text, if this was a text layer.
+    pub text: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -79,12 +97,39 @@ impl Spec {
             }
         }
 
+        let changes = document
+            .edits()
+            .enumerate()
+            .map(|(index, (layer, edit))| {
+                let original_text = match &layer.kind {
+                    LayerKind::Region => None,
+                    LayerKind::Text { text } => Some(text),
+                };
+                let after = (!edit.removed).then(|| edit.target.into());
+                let text = edit
+                    .text
+                    .as_ref()
+                    .filter(|&text| after.is_some() && Some(text) != original_text)
+                    .cloned();
+                ChangeSpec {
+                    label: change_label(index),
+                    layer: LayerSpec {
+                        region: layer.source.into(),
+                        text: original_text.cloned(),
+                    },
+                    after,
+                    text,
+                }
+            })
+            .collect();
+
         Spec {
             image: ImageSpec {
                 width: document.width(),
                 height: document.height(),
             },
             notes,
+            changes,
             marks,
         }
     }
@@ -116,7 +161,7 @@ impl From<Rect> for PixelRect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Color, Style};
+    use crate::{Color, Layer, LayerEdit, LayerId, Style};
 
     const STYLE: Style = Style {
         color: Color::BLACK,
@@ -190,6 +235,7 @@ mod tests {
                         comment: "Gap too wide".to_owned(),
                     },
                 ],
+                changes: vec![],
                 marks: vec![
                     MarkSpec::Arrow {
                         from: PixelPoint { x: 10, y: 21 },
@@ -209,6 +255,92 @@ mod tests {
                     },
                 ],
             }
+        );
+    }
+
+    #[test]
+    fn changes_follow_layer_order_and_skip_unchanged_layers() {
+        let mut document = Document::new(100, 100);
+        let first = Rect::from_corners(Point::new(12.0, 8.0), Point::new(42.0, 24.0));
+        let untouched = Rect::from_corners(Point::new(10.0, 28.0), Point::new(48.0, 32.0));
+        let last = Rect::from_corners(Point::new(10.0, 36.0), Point::new(48.0, 60.0));
+        let target = Rect::from_corners(Point::new(15.0, 8.0), Point::new(45.0, 24.0));
+        document.set_layers(vec![
+            Layer {
+                id: LayerId(0),
+                source: first,
+                kind: LayerKind::Text {
+                    text: "Before".to_owned(),
+                },
+                parent: None,
+            },
+            Layer {
+                id: LayerId(1),
+                source: untouched,
+                kind: LayerKind::Region,
+                parent: None,
+            },
+            Layer {
+                id: LayerId(2),
+                source: last,
+                kind: LayerKind::Region,
+                parent: None,
+            },
+        ]);
+        document.set_edit(
+            LayerId(2),
+            LayerEdit {
+                target: last,
+                text: None,
+                removed: true,
+            },
+        );
+        document.set_edit(
+            LayerId(0),
+            LayerEdit {
+                target,
+                text: Some("After".to_owned()),
+                removed: false,
+            },
+        );
+
+        assert_eq!(
+            Spec::new(&document).changes,
+            [
+                ChangeSpec {
+                    label: "A".to_owned(),
+                    layer: LayerSpec {
+                        region: PixelRect {
+                            x: 12,
+                            y: 8,
+                            width: 30,
+                            height: 16,
+                        },
+                        text: Some("Before".to_owned()),
+                    },
+                    after: Some(PixelRect {
+                        x: 15,
+                        y: 8,
+                        width: 30,
+                        height: 16,
+                    }),
+                    text: Some("After".to_owned()),
+                },
+                ChangeSpec {
+                    label: "B".to_owned(),
+                    layer: LayerSpec {
+                        region: PixelRect {
+                            x: 10,
+                            y: 36,
+                            width: 38,
+                            height: 24,
+                        },
+                        text: None,
+                    },
+                    after: None,
+                    text: None,
+                },
+            ],
         );
     }
 }

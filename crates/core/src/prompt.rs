@@ -1,7 +1,7 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use crate::{MarkSpec, PixelPoint, PixelRect, Spec, TargetSpec};
+use crate::{ChangeSpec, MarkSpec, PixelPoint, PixelRect, Spec, TargetSpec};
 
 /// The annotated image's name and the directory it was saved in.
 pub struct SavedFiles<'a> {
@@ -12,20 +12,31 @@ pub struct SavedFiles<'a> {
 /// Markdown for a coding agent, referring to saved files or the attached screenshot.
 pub fn prompt_markdown(spec: &Spec, saved: Option<&SavedFiles<'_>>) -> String {
     let image = &spec.image;
-    let mut out = match saved {
-        Some(files) => format!(
-            "UI feedback from Scattershot. Coordinates are pixels in the {}x{} screenshot.\n\
-             \n\
-             - Annotated: {}\n",
-            image.width,
-            image.height,
-            files.directory.join(files.annotated).display(),
-        ),
-        None => format!(
-            "UI feedback from Scattershot on the attached screenshot. Coordinates are pixels in the {}x{} image.\n",
-            image.width, image.height,
-        ),
+    let has_changes = !spec.changes.is_empty();
+    let attachment = match (saved.is_some(), has_changes) {
+        (true, _) => "",
+        (false, false) => " on the attached screenshot",
+        (false, true) => " on the attached before/after screenshot",
     };
+    let coordinate_space = if has_changes {
+        "original screenshot, in both halves"
+    } else if saved.is_some() {
+        "screenshot"
+    } else {
+        "image"
+    };
+    let mut out = format!(
+        "UI feedback from Scattershot{attachment}. Coordinates are pixels in the {}x{} {coordinate_space}.\n",
+        image.width, image.height,
+    );
+    if let Some(files) = saved {
+        writeln!(
+            out,
+            "\n- Annotated: {}",
+            files.directory.join(files.annotated).display(),
+        )
+        .expect("writing to a String cannot fail");
+    }
 
     if !spec.notes.is_empty() {
         out.push('\n');
@@ -40,7 +51,15 @@ pub fn prompt_markdown(spec: &Spec, saved: Option<&SavedFiles<'_>>) -> String {
                 &note.comment
             };
             write!(out, "{}. [{target}] ", note.number).expect("writing to a String cannot fail");
-            push_list_text(&mut out, comment, "   ");
+            push_list_text(&mut out, comment, 3);
+        }
+    }
+
+    if has_changes {
+        out.push_str("\nMake the UI match the after image. Changes, lettered as on the image:\n");
+        for change in &spec.changes {
+            write!(out, "{}. ", change.label).expect("writing to a String cannot fail");
+            push_list_text(&mut out, &describe_change(change), change.label.len() + 2);
         }
     }
 
@@ -61,17 +80,76 @@ pub fn prompt_markdown(spec: &Spec, saved: Option<&SavedFiles<'_>>) -> String {
                 }
             };
             out.push_str("- ");
-            push_list_text(&mut out, &line, "  ");
+            push_list_text(&mut out, &line, 2);
         }
     }
 
     out
 }
 
-fn push_list_text(out: &mut String, text: &str, indent: &str) {
+fn describe_change(change: &ChangeSpec) -> String {
+    let mut description = match &change.layer.text {
+        Some(text) => format!("Text \"{text}\""),
+        None => String::from("Region"),
+    };
+    let source = change.layer.region;
+    write!(
+        description,
+        " at ({}, {}) {}x{}: ",
+        source.x, source.y, source.width, source.height,
+    )
+    .expect("writing to a String cannot fail");
+
+    let Some(target) = change.after else {
+        description.push_str("remove it.");
+        return description;
+    };
+
+    let moved = source.x != target.x || source.y != target.y;
+    let resized = source.width != target.width || source.height != target.height;
+    if resized {
+        write!(description, "resize to {}x{}", target.width, target.height)
+            .expect("writing to a String cannot fail");
+        if moved {
+            write!(description, " and move to ({}, {})", target.x, target.y)
+                .expect("writing to a String cannot fail");
+        }
+    } else if moved {
+        describe_relative_move(&mut description, source, target);
+    }
+
+    if let Some(text) = &change.text {
+        if moved || resized {
+            description.push_str(" and ");
+        }
+        write!(description, "change the text to \"{text}\"")
+            .expect("writing to a String cannot fail");
+    }
+    description.push('.');
+    description
+}
+
+fn describe_relative_move(out: &mut String, source: PixelRect, target: PixelRect) {
+    let horizontal = i64::from(target.x) - i64::from(source.x);
+    let vertical = i64::from(target.y) - i64::from(source.y);
+    out.push_str("move ");
+    if horizontal != 0 {
+        let direction = if horizontal < 0 { "left" } else { "right" };
+        write!(out, "{}px {direction}", horizontal.abs()).expect("writing to a String cannot fail");
+    }
+    if vertical != 0 {
+        if horizontal != 0 {
+            out.push_str(" and ");
+        }
+        let direction = if vertical < 0 { "up" } else { "down" };
+        write!(out, "{}px {direction}", vertical.abs()).expect("writing to a String cannot fail");
+    }
+}
+
+fn push_list_text(out: &mut String, text: &str, indent: usize) {
     for (index, line) in text.split('\n').enumerate() {
         if index != 0 {
-            out.push_str(indent);
+            write!(out, "{:indent$}", "").expect("writing to a String cannot fail");
         }
         out.push_str(line);
         out.push('\n');
@@ -92,7 +170,10 @@ fn describe_region(region: PixelRect) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Color, Document, NoteTarget, Point, Rect, Shape, Style};
+    use crate::{
+        Color, Document, Layer, LayerEdit, LayerId, LayerKind, NoteTarget, Point, Rect, Shape,
+        Style,
+    };
 
     #[test]
     fn save_prompt_lists_annotated_path_then_numbered_notes_then_marks() {
@@ -179,6 +260,139 @@ mod tests {
              \n\
              Also marked on the image:\n\
              - arrow from (10, 40) to (25, 40)\n"
+        );
+    }
+
+    #[test]
+    fn edit_prompt_describes_changes_between_notes_and_marks() {
+        let mut document = Document::new(800, 600);
+        let style = Style {
+            color: Color::BLACK,
+            size: 2.0,
+        };
+        document.add(
+            style,
+            Shape::Note {
+                target: NoteTarget::Point(Point::new(25.0, 40.0)),
+                comment: "Keep the heading".to_owned(),
+            },
+        );
+        document.add(
+            style,
+            Shape::Arrow {
+                from: Point::new(10.0, 40.0),
+                to: Point::new(25.0, 40.0),
+            },
+        );
+        let cases = [
+            (
+                (120., 40., 300., 48.),
+                None,
+                Some((132., 44., 300., 48.)),
+                None,
+            ),
+            (
+                (500., 300., 200., 24.),
+                Some("Submit changes"),
+                Some((500., 300., 200., 24.)),
+                Some("Save"),
+            ),
+            ((10., 10., 50., 50.), None, None, None),
+            (
+                (120., 100., 300., 48.),
+                None,
+                Some((110., 100., 320., 48.)),
+                None,
+            ),
+            (
+                (120., 160., 300., 48.),
+                None,
+                Some((120., 160., 320., 48.)),
+                None,
+            ),
+            (
+                (120., 220., 300., 48.),
+                None,
+                Some((108., 220., 300., 48.)),
+                None,
+            ),
+            (
+                (120., 280., 300., 48.),
+                None,
+                Some((120., 276., 300., 48.)),
+                None,
+            ),
+            (
+                (500., 400., 200., 24.),
+                Some("Sign\nout"),
+                Some((490., 394., 220., 25.)),
+                Some("Log\nout"),
+            ),
+        ];
+        let rect = |(x, y, width, height)| {
+            Rect::from_corners(Point::new(x, y), Point::new(x + width, y + height))
+        };
+        document.set_layers(
+            cases
+                .iter()
+                .enumerate()
+                .map(|(index, &(source, original_text, _, _))| Layer {
+                    id: LayerId(index as u32),
+                    source: rect(source),
+                    kind: match original_text {
+                        Some(text) => LayerKind::Text {
+                            text: text.to_owned(),
+                        },
+                        None => LayerKind::Region,
+                    },
+                    parent: None,
+                })
+                .collect(),
+        );
+        for (index, (source, _, target, text)) in cases.into_iter().enumerate() {
+            document.set_edit(
+                LayerId(index as u32),
+                LayerEdit {
+                    target: rect(target.unwrap_or(source)),
+                    text: text.map(str::to_owned),
+                    removed: target.is_none(),
+                },
+            );
+        }
+        let spec = Spec::new(&document);
+
+        assert_eq!(
+            prompt_markdown(&spec, None),
+            "UI feedback from Scattershot on the attached before/after screenshot. Coordinates are pixels in the 800x600 original screenshot, in both halves.\n\
+             \n\
+             1. [at (25, 40)] Keep the heading\n\
+             \n\
+             Make the UI match the after image. Changes, lettered as on the image:\n\
+             A. Region at (120, 40) 300x48: move 12px right and 4px down.\n\
+             B. Text \"Submit changes\" at (500, 300) 200x24: change the text to \"Save\".\n\
+             C. Region at (10, 10) 50x50: remove it.\n\
+             D. Region at (120, 100) 300x48: resize to 320x48 and move to (110, 100).\n\
+             E. Region at (120, 160) 300x48: resize to 320x48.\n\
+             F. Region at (120, 220) 300x48: move 12px left.\n\
+             G. Region at (120, 280) 300x48: move 4px up.\n\
+             H. Text \"Sign\n\
+             \x20\x20\x20out\" at (500, 400) 200x24: resize to 220x25 and move to (490, 394) and change the text to \"Log\n\
+             \x20\x20\x20out\".\n\
+             \n\
+             Also marked on the image:\n\
+             - arrow from (10, 40) to (25, 40)\n",
+        );
+
+        let saved = SavedFiles {
+            directory: Path::new("/tmp/export"),
+            annotated: "annotated.png",
+        };
+        assert!(
+            prompt_markdown(&spec, Some(&saved)).starts_with(
+                "UI feedback from Scattershot. Coordinates are pixels in the 800x600 original screenshot, in both halves.\n\
+                 \n\
+                 - Annotated: /tmp/export/annotated.png\n",
+            )
         );
     }
 }
