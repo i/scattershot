@@ -5,6 +5,7 @@ use scattershot_core::{
     Annotation, AnnotationId, Document, NoteTarget, Point, Rect, Shape, Size, distance_to_segment,
 };
 
+use super::layers::LayerDrag;
 use super::sprites::PlacedSprite;
 
 #[derive(Clone, Copy, Debug)]
@@ -25,10 +26,22 @@ pub(super) enum Gesture {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ActiveGesture {
-    pub gesture: Gesture,
-    /// The drag is drawing a new mark, rather than changing an existing one.
-    pub creating: bool,
+pub(super) enum ActiveGesture {
+    Mark {
+        gesture: Gesture,
+        /// The drag is drawing a new mark, rather than changing an existing one.
+        creating: bool,
+    },
+    Layer(LayerDrag),
+}
+
+impl ActiveGesture {
+    pub fn update(&mut self, document: &mut Document, pointer: Point) {
+        match self {
+            Self::Mark { gesture, .. } => gesture.update(document, pointer),
+            Self::Layer(drag) => drag.update(document, pointer),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

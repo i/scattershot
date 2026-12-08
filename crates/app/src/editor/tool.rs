@@ -7,10 +7,18 @@ pub(super) enum Tool {
     Arrow,
     Box,
     Text,
+    Layers,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 5] = [Tool::Select, Tool::Note, Tool::Arrow, Tool::Box, Tool::Text];
+    pub const ALL: [Tool; 6] = [
+        Tool::Select,
+        Tool::Note,
+        Tool::Arrow,
+        Tool::Box,
+        Tool::Text,
+        Tool::Layers,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -19,6 +27,7 @@ impl Tool {
             Tool::Arrow => "Arrow",
             Tool::Box => "Box",
             Tool::Text => "Text",
+            Tool::Layers => "Layers",
         }
     }
 
@@ -29,12 +38,13 @@ impl Tool {
             Tool::Arrow => Key::A,
             Tool::Box => Key::R,
             Tool::Text => Key::T,
+            Tool::Layers => Key::L,
         }
     }
 
     pub fn cursor(self) -> CursorIcon {
         match self {
-            Tool::Select => CursorIcon::Default,
+            Tool::Select | Tool::Layers => CursorIcon::Default,
             Tool::Text => CursorIcon::Text,
             Tool::Note | Tool::Arrow | Tool::Box => CursorIcon::Crosshair,
         }

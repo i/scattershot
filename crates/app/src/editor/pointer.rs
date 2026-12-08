@@ -1,10 +1,10 @@
-use egui::{Context, PointerButton, Response};
+use egui::{Context, Event, PointerButton, Response};
 use scattershot_core::{AnnotationId, NoteTarget, Point, Rect, Shape};
 
-use super::Editor;
 use super::gesture::{self, ActiveGesture, ArrowEnd, Gesture, Handle};
 use super::text_entry::TextEntry;
 use super::tool::Tool;
+use super::{Editor, Selection};
 
 /// Screen points, so handles remain reachable however far the view zooms out.
 const GRAB_RADIUS: f32 = 8.0;
@@ -30,17 +30,10 @@ impl Editor {
             if (response.dragged_by(PointerButton::Primary) || stopped)
                 && let Some(active) = &mut self.gesture
             {
-                active.gesture.update(&mut self.document, pointer);
+                active.update(&mut self.document, pointer);
             }
             if response.clicked_by(PointerButton::Primary) {
-                if response.double_clicked()
-                    && self.tool == Tool::Select
-                    && self.text_entry.is_none()
-                {
-                    self.double_click(ctx, pointer);
-                } else {
-                    self.click(ctx, pointer);
-                }
+                self.click(ctx, pointer, response.double_clicked());
             }
         }
         if stopped {
@@ -52,11 +45,19 @@ impl Editor {
 
     fn begin_drag(&mut self, ctx: &Context, press: Point, pointer: Point) {
         self.finish_text_entry();
+        if self.tool == Tool::Layers {
+            let radius = self.viewport.view().length_to_image(GRAB_RADIUS);
+            if let Some(drag) = self.grab_layer(press, radius) {
+                self.history.record(&self.document);
+                self.gesture = Some(ActiveGesture::Layer(drag));
+            }
+            return;
+        }
         if let Some((id, handle)) = self.grabbed_handle(press) {
             let annotation = self.document.get(id).expect("the selection exists");
             let gesture = Gesture::grab(annotation, handle);
             self.history.record(&self.document);
-            self.gesture = Some(ActiveGesture {
+            self.gesture = Some(ActiveGesture::Mark {
                 gesture,
                 creating: false,
             });
@@ -64,10 +65,11 @@ impl Editor {
         }
 
         if matches!(self.tool, Tool::Select | Tool::Text) {
-            self.selection = self.hit(ctx, press);
-            if let Some(id) = self.selection {
+            let hit = self.hit(ctx, press);
+            self.selection = hit.map(Selection::Mark);
+            if let Some(id) = hit {
                 self.history.record(&self.document);
-                self.gesture = Some(ActiveGesture {
+                self.gesture = Some(ActiveGesture::Mark {
                     gesture: Gesture::Move { id, last: press },
                     creating: false,
                 });
@@ -90,7 +92,9 @@ impl Editor {
                 target: NoteTarget::Region(Rect::from_corners(press, pointer)),
                 comment: String::new(),
             },
-            Tool::Select | Tool::Text => unreachable!("these tools do not draw on drag"),
+            Tool::Select | Tool::Text | Tool::Layers => {
+                unreachable!("these tools do not draw on drag")
+            }
         };
 
         self.history.record(&self.document);
@@ -102,8 +106,8 @@ impl Editor {
             },
             _ => Gesture::Resize { id, anchor: press },
         };
-        self.selection = Some(id);
-        self.gesture = Some(ActiveGesture {
+        self.selection = Some(Selection::Mark(id));
+        self.gesture = Some(ActiveGesture::Mark {
             gesture,
             creating: true,
         });
@@ -113,17 +117,21 @@ impl Editor {
         let Some(active) = self.gesture.take() else {
             return;
         };
-        let id = active.gesture.id();
-        if active.creating {
+        if let ActiveGesture::Mark {
+            gesture,
+            creating: true,
+        } = active
+        {
+            let id = gesture.id();
             let annotation = self.document.get_mut(id).expect("the drawn mark exists");
             let accidental = gesture::is_accidental(annotation);
             if let Shape::Note { target, .. } = &mut annotation.shape {
                 // A note dragged too small to be a region was meant as a pin.
-                if accidental && let Gesture::Resize { anchor, .. } = active.gesture {
+                if accidental && let Gesture::Resize { anchor, .. } = gesture {
                     *target = NoteTarget::Point(anchor);
                 }
                 // The comment settles this record so undo removes the note and comment together.
-                self.text_entry = Some(TextEntry::new(id, String::new()));
+                self.text_entry = Some(TextEntry::new(Selection::Mark(id), String::new()));
                 return;
             }
             if accidental {
@@ -143,7 +151,7 @@ impl Editor {
         true
     }
 
-    fn click(&mut self, ctx: &Context, point: Point) {
+    fn click(&mut self, ctx: &Context, point: Point, double: bool) {
         // A click away from an open entry only closes it, rather than also pinning a mark.
         if self.text_entry.is_some() {
             self.finish_text_entry();
@@ -151,7 +159,36 @@ impl Editor {
         }
 
         match self.tool {
-            Tool::Select | Tool::Arrow | Tool::Box => self.selection = self.hit(ctx, point),
+            Tool::Layers => {
+                // Alt may be released later in the same input frame.
+                let alt = ctx.input(|input| {
+                    input
+                        .events
+                        .iter()
+                        .rev()
+                        .find_map(|event| match event {
+                            Event::PointerButton {
+                                button: PointerButton::Primary,
+                                pressed: false,
+                                modifiers,
+                                ..
+                            } => Some(modifiers.alt),
+                            _ => None,
+                        })
+                        .unwrap_or(false)
+                });
+                self.click_layer(point, alt, double);
+            }
+            Tool::Select | Tool::Arrow | Tool::Box => {
+                let hit = self.hit(ctx, point);
+                self.selection = hit.map(Selection::Mark);
+                if self.tool == Tool::Select
+                    && double
+                    && let Some(id) = hit
+                {
+                    self.edit_text(id);
+                }
+            }
             Tool::Note => self.add_with_entry(Shape::Note {
                 target: NoteTarget::Point(gesture::clamp_to_image(point, self.document.size())),
                 comment: String::new(),
@@ -174,16 +211,12 @@ impl Editor {
         }
     }
 
-    fn double_click(&mut self, ctx: &Context, point: Point) {
-        self.selection = self.hit(ctx, point);
-        if let Some(id) = self.selection {
-            self.edit_text(id);
-        }
-    }
-
     fn grabbed_handle(&self, press: Point) -> Option<(AnnotationId, Handle)> {
         let radius = self.viewport.view().length_to_image(GRAB_RADIUS);
-        let annotation = self.document.get(self.selection?)?;
+        let Selection::Mark(id) = self.selection? else {
+            return None;
+        };
+        let annotation = self.document.get(id)?;
         gesture::handles(annotation)
             .into_iter()
             .find(|(_, point)| point.distance(press) <= radius)

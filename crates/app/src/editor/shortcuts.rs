@@ -59,13 +59,13 @@ pub(super) fn handle(editor: &mut Editor, ui: &Ui) {
         if editor.selection.is_some() {
             editor.selection = None;
         } else {
-            editor.tool = Tool::Select;
+            editor.set_tool(Tool::Select);
         }
     }
 
     for tool in Tool::ALL {
         if ui.input_mut(|input| input.consume_key(Modifiers::NONE, tool.key())) {
-            editor.tool = tool;
+            editor.set_tool(tool);
         }
     }
 }

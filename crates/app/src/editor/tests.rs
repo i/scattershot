@@ -1,3 +1,5 @@
+mod layers;
+
 use std::path::PathBuf;
 
 use egui::{Event, Key, Modifiers, Pos2, vec2};
@@ -5,12 +7,16 @@ use egui_kittest::{
     Harness,
     kittest::{NodeT as _, Queryable as _},
 };
-use scattershot_core::{NoteTarget, Point, Shape};
+use scattershot_core::{Layer, NoteTarget, Point, Shape};
 
-use super::Editor;
+use super::{Detection, Editor, Selection};
 use crate::screenshot::Screenshot;
 
 fn harness() -> Harness<'static, Editor> {
+    harness_with_layers(Vec::new())
+}
+
+fn harness_with_layers(layers: Vec<Layer>) -> Harness<'static, Editor> {
     let (width, height) = (400, 200);
     let screenshot = Screenshot {
         path: PathBuf::from("unused.png"),
@@ -18,7 +24,9 @@ fn harness() -> Harness<'static, Editor> {
         height,
         rgba: vec![255; (width * height * 4) as usize],
     };
-    let editor = Editor::new(screenshot, std::env::temp_dir());
+    let mut editor = Editor::new(screenshot, std::env::temp_dir());
+    editor.document.set_layers(layers);
+    editor.detection = Detection::Complete { notice: None };
     let mut harness = Harness::builder()
         .with_size(vec2(800.0, 600.0))
         .with_step_dt(1.0 / 60.0)
@@ -212,7 +220,7 @@ fn escape_finishes_typing_without_deselecting_the_note() {
     harness.run();
 
     assert!(harness.state().text_entry.is_none());
-    assert_eq!(harness.state().selection, Some(id));
+    assert_eq!(harness.state().selection, Some(Selection::Mark(id)));
 }
 
 #[test]

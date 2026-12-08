@@ -17,14 +17,14 @@ pub struct Saved {
 }
 
 pub fn render(screenshot: &Screenshot, document: &Document) -> Pixmap {
-    scattershot_render::composite(document, &screenshot.rgba)
+    scattershot_render::output(document, &screenshot.rgba)
 }
 
 pub fn copy_prompt(document: &Document) -> String {
     prompt_markdown(&Spec::new(document), None)
 }
 
-/// Writes the annotated composite and prompt into a new timestamped folder.
+/// Writes the output image and prompt into a new timestamped folder.
 pub fn save(screenshot: &Screenshot, document: &Document, root: &Path) -> io::Result<Saved> {
     let stamp = jiff::Zoned::now().strftime("%Y-%m-%d_%H-%M-%S").to_string();
     let directory = new_save_directory(root, &stamp)?;

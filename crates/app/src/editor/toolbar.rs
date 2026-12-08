@@ -34,7 +34,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut Ui) {
                 .on_hover_text(shortcut)
                 .clicked()
             {
-                editor.tool = tool;
+                editor.set_tool(tool);
             }
         }
 

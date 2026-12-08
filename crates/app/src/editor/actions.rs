@@ -4,16 +4,33 @@ use std::path::Path;
 use scattershot_core::{Color, Style};
 use scattershot_render::Pixmap;
 
-use super::Editor;
+use super::tool::Tool;
+use super::{Detection, Editor, Selection, layers};
 use crate::clipboard::{COPIES_PROMPT, ClipboardError, SystemClipboard};
 use crate::export;
 
 impl Editor {
-    /// Commands settle each pending history record exactly once, before any
-    /// command can remove the mark an entry is editing.
+    /// Commands settle each pending history record before removing or
+    /// changing what that gesture or entry is editing.
     fn finish_pending(&mut self) {
         self.finish_drag();
         self.finish_text_entry();
+    }
+
+    pub(super) fn set_tool(&mut self, tool: Tool) {
+        if self.tool == tool {
+            return;
+        }
+        self.finish_pending();
+        if self.tool == Tool::Layers || tool == Tool::Layers {
+            self.selection = None;
+        }
+        self.tool = tool;
+        if tool == Tool::Layers && matches!(self.detection, Detection::Complete { .. }) {
+            self.status = layers::HINT.into();
+        } else if self.status == layers::HINT {
+            self.status.clear();
+        }
     }
 
     pub(super) fn set_color(&mut self, color: Color) {
@@ -28,7 +45,7 @@ impl Editor {
     fn restyle_selection(&mut self, change: impl Fn(&mut Style)) {
         self.finish_pending();
         change(&mut self.style);
-        let Some(id) = self.selection else {
+        let Some(Selection::Mark(id)) = self.selection else {
             return;
         };
         self.history.record(&self.document);
@@ -39,10 +56,15 @@ impl Editor {
 
     pub(super) fn delete_selection(&mut self) {
         self.finish_pending();
-        if let Some(id) = self.selection.take() {
-            self.history.record(&self.document);
-            self.document.remove(id);
-            self.history.settle(&self.document);
+        match self.selection {
+            Some(Selection::Mark(id)) => {
+                self.history.record(&self.document);
+                self.document.remove(id);
+                self.selection = None;
+                self.history.settle(&self.document);
+            }
+            Some(Selection::Layer(id)) => self.remove_layer(id),
+            None => {}
         }
     }
 
@@ -67,9 +89,8 @@ impl Editor {
     }
 
     pub(super) fn drop_stale_selection(&mut self) {
-        if self
-            .selection
-            .is_some_and(|id| self.document.get(id).is_none())
+        if let Some(Selection::Mark(id)) = self.selection
+            && self.document.get(id).is_none()
         {
             self.selection = None;
         }

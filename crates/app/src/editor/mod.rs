@@ -1,10 +1,14 @@
-//! The annotation editor: one screenshot, the marks drawn over it, and the
-//! gestures and shortcuts that make them.
+//! The screenshot editor: detected layers and annotations, with shared undo
+//! history for the gestures that change them.
 
 mod actions;
 mod canvas;
+mod detection;
 mod gesture;
 mod history;
+mod image_texture;
+mod layer_preview;
+mod layers;
 mod pointer;
 mod shortcuts;
 mod sprites;
@@ -17,13 +21,15 @@ mod view;
 mod tests;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use egui::{Align, CentralPanel, Layout, Panel, Role, Sense, Ui, WidgetInfo};
-use scattershot_core::{AnnotationId, Document, Style};
+use scattershot_core::{AnnotationId, Document, LayerId, Style};
 
-use self::canvas::BaseImage;
+use self::detection::Detection;
 use self::gesture::ActiveGesture;
 use self::history::History;
+use self::layer_preview::LayerPreview;
 use self::sprites::Sprites;
 use self::text_entry::TextEntry;
 use self::tool::Tool;
@@ -31,8 +37,15 @@ use self::view::Viewport;
 use crate::clipboard::SystemClipboard;
 use crate::screenshot::Screenshot;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Selection {
+    Mark(AnnotationId),
+    Layer(LayerId),
+}
+
 pub struct Editor {
-    screenshot: Screenshot,
+    screenshot: Arc<Screenshot>,
+    detection: Detection,
     document: Document,
     history: History,
     save_root: PathBuf,
@@ -40,12 +53,11 @@ pub struct Editor {
     /// What the next mark is drawn with.
     style: Style,
     default_size: f32,
-    selection: Option<AnnotationId>,
+    selection: Option<Selection>,
     gesture: Option<ActiveGesture>,
     text_entry: Option<TextEntry>,
     viewport: Viewport,
-    /// Uploaded on the first frame, when there is a GPU context to upload to.
-    base: Option<BaseImage>,
+    layer_preview: LayerPreview,
     sprites: Sprites,
     clipboard: Option<SystemClipboard>,
     status: String,
@@ -57,7 +69,8 @@ impl Editor {
         let default_size = Style::default_size(document.size());
         let viewport = Viewport::new(document.size());
         Self {
-            screenshot,
+            screenshot: Arc::new(screenshot),
+            detection: Detection::NotStarted,
             document,
             history: History::default(),
             save_root,
@@ -71,14 +84,20 @@ impl Editor {
             gesture: None,
             text_entry: None,
             viewport,
-            base: None,
+            layer_preview: LayerPreview::default(),
             sprites: Sprites::default(),
             clipboard: None,
-            status: "Click to pin a note, or drag to mark a region.".to_owned(),
+            status: String::new(),
         }
     }
 
     pub fn ui(&mut self, ui: &mut Ui) {
+        if let Some(status) = self
+            .detection
+            .poll(ui.ctx(), &self.screenshot, &mut self.document)
+        {
+            self.status = status;
+        }
         shortcuts::handle(self, ui);
         Panel::top("toolbar").show(ui, |ui| toolbar::show(self, ui));
         Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
@@ -88,7 +107,10 @@ impl Editor {
 
     fn status_bar(&self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.label(&self.status);
+            ui.label(self.layer_lock_reason().unwrap_or(&self.status));
+            if let Some(notice) = self.detection.notice() {
+                ui.weak(notice);
+            }
             if let Some(zoom) = self.viewport.zoom_percent(ui.ctx().pixels_per_point()) {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.weak(format!(
@@ -107,8 +129,15 @@ impl Editor {
         let ctx = ui.ctx();
         self.viewport.layout(rect, ctx.pixels_per_point());
         self.viewport.navigate(ui, &response);
+        let selection_before = self.selection;
         self.handle_pointer(ctx, &response);
-        self.paint(ctx, &ui.painter_at(rect), rect);
+        if self.selection != selection_before {
+            ctx.request_repaint();
+        }
+        let hover = response
+            .hover_pos()
+            .map(|pointer| self.viewport.view().to_image(pointer));
+        self.paint(ctx, &ui.painter_at(rect), rect, hover);
         if response.hovered() {
             ctx.set_cursor_icon(self.tool.cursor());
         }
