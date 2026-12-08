@@ -6,6 +6,7 @@ rust-version.workspace = true
 
 [dependencies]
 scattershot-core.workspace = true
+scattershot-detect.workspace = true
 scattershot-render.workspace = true
 clap.workspace = true
 eframe.workspace = true
@@ -19,7 +20,8 @@ arboard.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSString", "block2"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSString", "block2"] }
+objc2-vision = { version = "0.3.2", default-features = false, features = ["std", "VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "objc2-core-foundation"] }
 
 [dev-dependencies]
 egui_kittest.workspace = true

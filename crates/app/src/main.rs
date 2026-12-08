@@ -2,6 +2,7 @@ mod cli;
 mod clipboard;
 mod editor;
 mod export;
+mod ocr;
 mod screenshot;
 
 use std::process::ExitCode;

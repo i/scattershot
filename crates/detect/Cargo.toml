@@ -1,0 +1,11 @@
+[package]
+name = "scattershot-detect"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+scattershot-core.workspace = true
+
+[lints]
+workspace = true

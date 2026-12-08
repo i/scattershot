@@ -9,6 +9,7 @@ rust-version = "1.98"
 
 [workspace.dependencies]
 scattershot-core = { path = "crates/core" }
+scattershot-detect = { path = "crates/detect" }
 scattershot-render = { path = "crates/render" }
 ab_glyph = "0.2"
 arboard = "3.7"
