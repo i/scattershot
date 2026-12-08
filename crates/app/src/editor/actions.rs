@@ -1,9 +1,11 @@
-use std::borrow::Cow;
 use std::io::Write as _;
+use std::path::Path;
 
 use scattershot_core::{Color, Style};
+use scattershot_render::Pixmap;
 
 use super::Editor;
+use crate::clipboard::{COPIES_PROMPT, ClipboardError, SystemClipboard};
 use crate::export;
 
 impl Editor {
@@ -73,56 +75,65 @@ impl Editor {
         }
     }
 
-    pub(super) fn copy_image(&mut self) {
+    pub(super) fn copy(&mut self) {
         self.finish_pending();
-        let image = arboard::ImageData {
-            width: self.screenshot.width as usize,
-            height: self.screenshot.height as usize,
-            bytes: Cow::Owned(export::annotated_rgba(&self.screenshot, &self.document)),
-        };
-        self.status = match self
-            .clipboard()
-            .and_then(|clipboard| clipboard.set_image(image))
-        {
-            Ok(()) => "Copied the annotated image.".to_owned(),
-            Err(error) => format!("Could not copy the image: {error}"),
-        };
+        let prompt = export::copy_prompt(&self.document);
+        let annotated = export::render(&self.screenshot, &self.document);
+        self.output(&annotated, &prompt, None);
     }
 
-    pub(super) fn export(&mut self) {
+    pub(super) fn save(&mut self) {
         self.finish_pending();
-        let export = match export::export(&self.screenshot, &self.document, &self.export_root) {
-            Ok(export) => export,
-            Err(error) => {
-                self.status = format!("Export failed: {error}");
-                return;
-            }
-        };
-
-        // The launcher can read the prompt from stdout without opening the files.
-        let stdout_result = writeln!(std::io::stdout().lock(), "{}", export.prompt);
-        let directory = export.directory.display();
-        let clipboard_result = self
-            .clipboard()
-            .and_then(|clipboard| clipboard.set_text(export.prompt));
-        self.status = match (stdout_result, clipboard_result) {
-            (Ok(()), Ok(())) => format!("Exported to {directory}. The prompt is on the clipboard."),
-            (Err(error), Ok(())) => format!(
-                "Exported to {directory} and copied the prompt, but could not write it to stdout: {error}"
-            ),
-            (Ok(()), Err(error)) => {
-                format!("Exported to {directory}, but could not copy the prompt: {error}")
-            }
-            (Err(stdout_error), Err(clipboard_error)) => format!(
-                "Exported to {directory}, but could not write the prompt to stdout ({stdout_error}) or copy it ({clipboard_error})."
-            ),
-        };
-    }
-
-    fn clipboard(&mut self) -> Result<&mut arboard::Clipboard, arboard::Error> {
-        if self.clipboard.is_none() {
-            self.clipboard = Some(arboard::Clipboard::new()?);
+        match export::save(&self.screenshot, &self.document, &self.save_root) {
+            Ok(saved) => self.output(&saved.annotated, &saved.prompt, Some(&saved.directory)),
+            Err(error) => self.status = format!("Save failed: {error}"),
         }
-        Ok(self.clipboard.as_mut().expect("set above"))
+    }
+
+    fn output(&mut self, annotated: &Pixmap, prompt: &str, directory: Option<&Path>) {
+        // Launchers read stdout without needing clipboard access or saved files.
+        let stdout_result = writeln!(std::io::stdout().lock(), "{prompt}");
+        let clipboard_result = self.copy_to_clipboard(annotated, prompt);
+        self.status = match (directory, clipboard_result) {
+            (None, Ok(())) if COPIES_PROMPT => "Copied the annotated image and the prompt.".into(),
+            (None, Ok(())) => "Copied the annotated image.".into(),
+            (None, Err(error)) => format!("Could not copy: {error}."),
+            (Some(directory), Ok(())) if COPIES_PROMPT => {
+                format!(
+                    "Saved to {}, and copied the image and prompt.",
+                    directory.display()
+                )
+            }
+            (Some(directory), Ok(())) => {
+                format!("Saved to {}, and copied the image.", directory.display())
+            }
+            (Some(directory), Err(error)) => {
+                format!(
+                    "Saved to {}, but could not copy: {error}.",
+                    directory.display()
+                )
+            }
+        };
+        match stdout_result {
+            Ok(()) if !COPIES_PROMPT => self
+                .status
+                .push_str(" The prompt was printed to stdout only."),
+            Ok(()) => {}
+            Err(error) => self
+                .status
+                .push_str(&format!(" Could not write the prompt to stdout: {error}.")),
+        }
+    }
+
+    fn copy_to_clipboard(
+        &mut self,
+        annotated: &Pixmap,
+        prompt: &str,
+    ) -> Result<(), ClipboardError> {
+        let clipboard = match self.clipboard.as_mut() {
+            Some(clipboard) => clipboard,
+            None => self.clipboard.insert(SystemClipboard::new()?),
+        };
+        clipboard.copy(annotated, prompt)
     }
 }

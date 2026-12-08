@@ -7,13 +7,19 @@ rust-version.workspace = true
 [dependencies]
 scattershot-core.workspace = true
 scattershot-render.workspace = true
-arboard.workspace = true
 clap.workspace = true
 eframe.workspace = true
 egui.workspace = true
 image.workspace = true
 jiff.workspace = true
-serde_json.workspace = true
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+arboard.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSString", "block2"] }
 
 [dev-dependencies]
 egui_kittest.workspace = true

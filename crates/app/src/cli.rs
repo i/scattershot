@@ -11,12 +11,12 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Open a PNG in the editor. Every export prints its agent prompt to stdout.
+    /// Open a PNG in the editor. Copy and Save print the agent prompt to stdout.
     Edit {
         /// The screenshot to annotate.
         image: PathBuf,
 
-        /// Where exports go. Each export gets its own timestamped folder inside.
+        /// Where Save writes. Each save gets its own timestamped folder inside.
         #[arg(long, default_value = ".scattershot")]
         out: PathBuf,
     },

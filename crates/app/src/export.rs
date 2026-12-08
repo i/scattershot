@@ -2,59 +2,54 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use scattershot_core::{Document, Spec, prompt_markdown};
+use scattershot_core::{Document, SavedFiles, Spec, prompt_markdown};
+use scattershot_render::Pixmap;
 
 use crate::screenshot::Screenshot;
 
-const ORIGINAL: &str = "original.png";
 const ANNOTATED: &str = "annotated.png";
-const SPEC: &str = "scattershot.json";
 const PROMPT: &str = "prompt.md";
 
-pub struct Export {
+pub struct Saved {
     pub directory: PathBuf,
     pub prompt: String,
+    pub annotated: Pixmap,
 }
 
-/// Writes the original, the annotated composite, the spec and the prompt into
-/// a new folder under `root`, named for the local time so exports sort in the
-/// order they were made.
-pub fn export(screenshot: &Screenshot, document: &Document, root: &Path) -> io::Result<Export> {
+pub fn render(screenshot: &Screenshot, document: &Document) -> Pixmap {
+    scattershot_render::composite(document, &screenshot.rgba)
+}
+
+pub fn copy_prompt(document: &Document) -> String {
+    prompt_markdown(&Spec::new(document), None)
+}
+
+/// Writes the annotated composite and prompt into a new timestamped folder.
+pub fn save(screenshot: &Screenshot, document: &Document, root: &Path) -> io::Result<Saved> {
     let stamp = jiff::Zoned::now().strftime("%Y-%m-%d_%H-%M-%S").to_string();
-    let directory = new_export_directory(root, &stamp)?;
-    fs::copy(&screenshot.path, directory.join(ORIGINAL))?;
+    let directory = new_save_directory(root, &stamp)?;
+    let annotated = render(screenshot, document);
+    let png = annotated.encode_png().map_err(io::Error::other)?;
+    fs::write(directory.join(ANNOTATED), png)?;
 
-    let annotated = scattershot_render::composite(document, &screenshot.rgba)
-        .encode_png()
-        .map_err(io::Error::other)?;
-    fs::write(directory.join(ANNOTATED), annotated)?;
-
-    let spec = Spec::new(document, ORIGINAL, ANNOTATED);
-    let json = serde_json::to_string_pretty(&spec).map_err(io::Error::other)?;
-    fs::write(directory.join(SPEC), json + "\n")?;
-
-    let prompt = prompt_markdown(&spec, &directory, SPEC);
+    let files = SavedFiles {
+        directory: &directory,
+        annotated: ANNOTATED,
+    };
+    let prompt = prompt_markdown(&Spec::new(document), Some(&files));
     fs::write(directory.join(PROMPT), &prompt)?;
 
-    Ok(Export { directory, prompt })
+    Ok(Saved {
+        directory,
+        prompt,
+        annotated,
+    })
 }
 
-/// The composite as straight RGBA, for the clipboard.
-pub fn annotated_rgba(screenshot: &Screenshot, document: &Document) -> Vec<u8> {
-    scattershot_render::composite(document, &screenshot.rgba)
-        .pixels()
-        .iter()
-        .flat_map(|pixel| {
-            let color = pixel.demultiply();
-            [color.red(), color.green(), color.blue(), color.alpha()]
-        })
-        .collect()
-}
-
-fn new_export_directory(root: &Path, stamp: &str) -> io::Result<PathBuf> {
+fn new_save_directory(root: &Path, stamp: &str) -> io::Result<PathBuf> {
     fs::create_dir_all(root)?;
     let root = root.canonicalize()?;
-    // Two exports in the same second get a suffix rather than overwriting.
+    // Two saves in the same second get a suffix rather than overwriting.
     for attempt in 1.. {
         let directory = if attempt == 1 {
             root.join(stamp)
@@ -103,8 +98,8 @@ mod tests {
     }
 
     #[test]
-    fn writes_every_file_the_prompt_names() {
-        let temp = TempDir::new("export-files");
+    fn saves_the_annotated_image_and_prompt() {
+        let temp = TempDir::new("save-files");
         let screenshot = screenshot_in(&temp.0);
         let mut document = Document::new(screenshot.width, screenshot.height);
         document.add(
@@ -118,32 +113,33 @@ mod tests {
             },
         );
 
-        let export = export(&screenshot, &document, &temp.0.join("out")).unwrap();
+        let saved = save(&screenshot, &document, &temp.0.join("out")).unwrap();
 
-        for name in [ORIGINAL, ANNOTATED, SPEC] {
-            let path = export.directory.join(name);
-            assert!(path.is_file(), "{name} was written");
-            assert!(
-                export.prompt.contains(&path.display().to_string()),
-                "the prompt names {name}"
-            );
-        }
+        let mut files: Vec<_> = fs::read_dir(&saved.directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        files.sort_unstable();
+        assert_eq!(files, [ANNOTATED, PROMPT]);
+
+        let annotated_path = saved.directory.join(ANNOTATED);
+        assert!(saved.prompt.contains(&annotated_path.display().to_string()));
         assert_eq!(
-            fs::read_to_string(export.directory.join(PROMPT)).unwrap(),
-            export.prompt
+            fs::read_to_string(saved.directory.join(PROMPT)).unwrap(),
+            saved.prompt
         );
-        let annotated = image::open(export.directory.join(ANNOTATED)).unwrap();
+        let annotated = image::open(annotated_path).unwrap();
         assert_eq!((annotated.width(), annotated.height()), (40, 30));
     }
 
     #[test]
-    fn exports_in_the_same_second_get_their_own_folders() {
-        let temp = TempDir::new("export-twice");
+    fn saves_in_the_same_second_get_their_own_folders() {
+        let temp = TempDir::new("save-twice");
         let root = temp.0.join("out");
         let stamp = "2026-12-08_10-11-12";
 
-        let first = new_export_directory(&root, stamp).unwrap();
-        let second = new_export_directory(&root, stamp).unwrap();
+        let first = new_save_directory(&root, stamp).unwrap();
+        let second = new_save_directory(&root, stamp).unwrap();
 
         assert!(first.ends_with(stamp));
         assert!(second.ends_with("2026-12-08_10-11-12-2"));

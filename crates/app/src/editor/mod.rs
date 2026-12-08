@@ -28,13 +28,14 @@ use self::sprites::Sprites;
 use self::text_entry::TextEntry;
 use self::tool::Tool;
 use self::view::Viewport;
+use crate::clipboard::SystemClipboard;
 use crate::screenshot::Screenshot;
 
 pub struct Editor {
     screenshot: Screenshot,
     document: Document,
     history: History,
-    export_root: PathBuf,
+    save_root: PathBuf,
     tool: Tool,
     /// What the next mark is drawn with.
     style: Style,
@@ -46,12 +47,12 @@ pub struct Editor {
     /// Uploaded on the first frame, when there is a GPU context to upload to.
     base: Option<BaseImage>,
     sprites: Sprites,
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: Option<SystemClipboard>,
     status: String,
 }
 
 impl Editor {
-    pub fn new(screenshot: Screenshot, export_root: PathBuf) -> Self {
+    pub fn new(screenshot: Screenshot, save_root: PathBuf) -> Self {
         let document = Document::new(screenshot.width, screenshot.height);
         let default_size = Style::default_size(document.size());
         let viewport = Viewport::new(document.size());
@@ -59,7 +60,7 @@ impl Editor {
             screenshot,
             document,
             history: History::default(),
-            export_root,
+            save_root,
             tool: Tool::Note,
             style: Style {
                 color: toolbar::PALETTE[0].1,

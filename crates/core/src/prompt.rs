@@ -3,26 +3,29 @@ use std::path::Path;
 
 use crate::{MarkSpec, PixelPoint, PixelRect, Spec, TargetSpec};
 
-/// Markdown to paste into a coding agent: where the files are and what each
-/// note asks for. `directory` is where the spec's files were written.
-pub fn prompt_markdown(spec: &Spec, directory: &Path, spec_file_name: &str) -> String {
+/// The annotated image's name and the directory it was saved in.
+pub struct SavedFiles<'a> {
+    pub directory: &'a Path,
+    pub annotated: &'a str,
+}
+
+/// Markdown for a coding agent, referring to saved files or the attached screenshot.
+pub fn prompt_markdown(spec: &Spec, saved: Option<&SavedFiles<'_>>) -> String {
     let image = &spec.image;
-    let mut out = format!(
-        "UI feedback from Scattershot. Coordinates are pixels in the {}x{} screenshot.\n\n",
-        image.width, image.height,
-    );
-    out.push_str(&format!(
-        "- Annotated: {}\n",
-        directory.join(&image.annotated).display()
-    ));
-    out.push_str(&format!(
-        "- Original: {}\n",
-        directory.join(&image.original).display()
-    ));
-    out.push_str(&format!(
-        "- Details: {}\n",
-        directory.join(spec_file_name).display()
-    ));
+    let mut out = match saved {
+        Some(files) => format!(
+            "UI feedback from Scattershot. Coordinates are pixels in the {}x{} screenshot.\n\
+             \n\
+             - Annotated: {}\n",
+            image.width,
+            image.height,
+            files.directory.join(files.annotated).display(),
+        ),
+        None => format!(
+            "UI feedback from Scattershot on the attached screenshot. Coordinates are pixels in the {}x{} image.\n",
+            image.width, image.height,
+        ),
+    };
 
     if !spec.notes.is_empty() {
         out.push('\n');
@@ -92,7 +95,7 @@ mod tests {
     use crate::{Color, Document, NoteTarget, Point, Rect, Shape, Style};
 
     #[test]
-    fn lists_files_then_numbered_notes_then_marks() {
+    fn save_prompt_lists_annotated_path_then_numbered_notes_then_marks() {
         let style = Style {
             color: Color::BLACK,
             size: 2.0,
@@ -122,17 +125,19 @@ mod tests {
                 text: "too much padding\non both sides".to_owned(),
             },
         );
-        let spec = Spec::new(&document, "original.png", "annotated.png");
+        let spec = Spec::new(&document);
+        let saved = SavedFiles {
+            directory: Path::new("/tmp/export"),
+            annotated: "annotated.png",
+        };
 
-        let markdown = prompt_markdown(&spec, Path::new("/tmp/export"), "details.json");
+        let markdown = prompt_markdown(&spec, Some(&saved));
 
         assert_eq!(
             markdown,
             "UI feedback from Scattershot. Coordinates are pixels in the 1440x900 screenshot.\n\
              \n\
              - Annotated: /tmp/export/annotated.png\n\
-             - Original: /tmp/export/original.png\n\
-             - Details: /tmp/export/details.json\n\
              \n\
              1. [region (120, 40) 300x48] Button text is truncated\n\
              \x20\x20\x20Leave room for translations\n\
@@ -141,6 +146,39 @@ mod tests {
              Also marked on the image:\n\
              - text at (5, 6): \"too much padding\n\
              \x20\x20on both sides\"\n"
+        );
+    }
+
+    #[test]
+    fn copy_prompt_refers_to_the_attachment_without_file_paths() {
+        let style = Style {
+            color: Color::BLACK,
+            size: 2.0,
+        };
+        let mut document = Document::new(800, 600);
+        document.add(
+            style,
+            Shape::Note {
+                target: NoteTarget::Point(Point::new(25.0, 40.0)),
+                comment: "Align with the heading".to_owned(),
+            },
+        );
+        document.add(
+            style,
+            Shape::Arrow {
+                from: Point::new(10.0, 40.0),
+                to: Point::new(25.0, 40.0),
+            },
+        );
+
+        assert_eq!(
+            prompt_markdown(&Spec::new(&document), None),
+            "UI feedback from Scattershot on the attached screenshot. Coordinates are pixels in the 800x600 image.\n\
+             \n\
+             1. [at (25, 40)] Align with the heading\n\
+             \n\
+             Also marked on the image:\n\
+             - arrow from (10, 40) to (25, 40)\n"
         );
     }
 }

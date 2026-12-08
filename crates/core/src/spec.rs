@@ -1,18 +1,8 @@
-//! The machine-readable half of an export. The annotated image shows what the
-//! user meant; this states it in pixels an agent can act on without guessing.
-
-use serde::Serialize;
-
 use crate::{Document, NoteTarget, Point, Rect, Shape};
 
-/// Raised on any change an existing reader could misread.
-pub const SPEC_VERSION: u32 = 1;
-
-/// The agent-facing export. New top-level arrays and new `kind` values are
-/// additive and do not bump the version; readers should ignore unknown ones.
-#[derive(Debug, PartialEq, Serialize)]
+/// Numbered notes and marks rounded to screenshot pixels for the feedback prompt.
+#[derive(Debug, PartialEq)]
 pub struct Spec {
-    pub version: u32,
     pub image: ImageSpec,
     pub notes: Vec<NoteSpec>,
     /// Arrows, boxes and text: emphasis drawn on the image, with no comment of
@@ -20,44 +10,39 @@ pub struct Spec {
     pub marks: Vec<MarkSpec>,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq)]
 pub struct ImageSpec {
     pub width: u32,
     pub height: u32,
-    /// File names relative to the spec's own directory.
-    pub original: String,
-    pub annotated: String,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq)]
 pub struct NoteSpec {
     pub number: u32,
     pub target: TargetSpec,
     pub comment: String,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+#[derive(Debug, PartialEq)]
 pub enum TargetSpec {
     Point(PixelPoint),
     Region(PixelRect),
 }
 
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+#[derive(Debug, PartialEq)]
 pub enum MarkSpec {
     Arrow { from: PixelPoint, to: PixelPoint },
     Box { region: PixelRect },
     Text { origin: PixelPoint, text: String },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PixelPoint {
     pub x: i32,
     pub y: i32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PixelRect {
     pub x: i32,
     pub y: i32,
@@ -66,7 +51,7 @@ pub struct PixelRect {
 }
 
 impl Spec {
-    pub fn new(document: &Document, original: &str, annotated: &str) -> Self {
+    pub fn new(document: &Document) -> Self {
         let mut notes = Vec::new();
         let mut marks = Vec::new();
         for (annotation, number) in document.numbered() {
@@ -95,12 +80,9 @@ impl Spec {
         }
 
         Spec {
-            version: SPEC_VERSION,
             image: ImageSpec {
                 width: document.width(),
                 height: document.height(),
-                original: original.to_owned(),
-                annotated: annotated.to_owned(),
             },
             notes,
             marks,
@@ -133,8 +115,6 @@ impl From<Rect> for PixelRect {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
     use crate::{Color, Style};
 
@@ -144,7 +124,7 @@ mod tests {
     };
 
     #[test]
-    fn serializes_notes_and_marks_in_image_pixels() {
+    fn numbers_notes_and_rounds_coordinates_to_image_pixels() {
         let mut document = Document::new(800, 600);
         document.add(
             STYLE,
@@ -184,36 +164,51 @@ mod tests {
             },
         );
 
-        let spec = Spec::new(&document, "original.png", "annotated.png");
+        let spec = Spec::new(&document);
 
         assert_eq!(
-            serde_json::to_value(&spec).unwrap(),
-            json!({
-                "version": 1,
-                "image": {
-                    "width": 800,
-                    "height": 600,
-                    "original": "original.png",
-                    "annotated": "annotated.png",
+            spec,
+            Spec {
+                image: ImageSpec {
+                    width: 800,
+                    height: 600,
                 },
-                "notes": [
-                    {
-                        "number": 1,
-                        "target": { "kind": "region", "x": 20, "y": 8, "width": 100, "height": 40 },
-                        "comment": "Truncated label",
+                notes: vec![
+                    NoteSpec {
+                        number: 1,
+                        target: TargetSpec::Region(PixelRect {
+                            x: 20,
+                            y: 8,
+                            width: 100,
+                            height: 40,
+                        }),
+                        comment: "Truncated label".to_owned(),
                     },
-                    {
-                        "number": 2,
-                        "target": { "kind": "point", "x": 5, "y": 6 },
-                        "comment": "Gap too wide",
+                    NoteSpec {
+                        number: 2,
+                        target: TargetSpec::Point(PixelPoint { x: 5, y: 6 }),
+                        comment: "Gap too wide".to_owned(),
                     },
                 ],
-                "marks": [
-                    { "kind": "arrow", "from": { "x": 10, "y": 21 }, "to": { "x": 30, "y": 40 } },
-                    { "kind": "box", "region": { "x": 1, "y": 2, "width": 3, "height": 4 } },
-                    { "kind": "text", "origin": { "x": 7, "y": 8 }, "text": "  Move down" },
+                marks: vec![
+                    MarkSpec::Arrow {
+                        from: PixelPoint { x: 10, y: 21 },
+                        to: PixelPoint { x: 30, y: 40 },
+                    },
+                    MarkSpec::Box {
+                        region: PixelRect {
+                            x: 1,
+                            y: 2,
+                            width: 3,
+                            height: 4,
+                        },
+                    },
+                    MarkSpec::Text {
+                        origin: PixelPoint { x: 7, y: 8 },
+                        text: "  Move down".to_owned(),
+                    },
                 ],
-            })
+            }
         );
     }
 }

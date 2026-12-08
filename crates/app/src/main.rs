@@ -1,4 +1,5 @@
 mod cli;
+mod clipboard;
 mod editor;
 mod export;
 mod screenshot;
