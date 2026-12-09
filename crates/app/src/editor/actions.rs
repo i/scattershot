@@ -24,6 +24,7 @@ impl Editor {
         self.finish_pending();
         if self.tool == Tool::Layers || tool == Tool::Layers {
             self.selection = None;
+            self.clear_layer_selection_notice();
         }
         self.tool = tool;
         if tool == Tool::Layers && matches!(self.detection, Detection::Complete { .. }) {
@@ -63,7 +64,7 @@ impl Editor {
                 self.selection = None;
                 self.history.settle(&self.document);
             }
-            Some(Selection::Layer(id)) => self.remove_layer(id),
+            Some(Selection::Layers(_)) => self.remove_layers(),
             None => {}
         }
     }
@@ -89,10 +90,20 @@ impl Editor {
     }
 
     pub(super) fn drop_stale_selection(&mut self) {
-        if let Some(Selection::Mark(id)) = self.selection
-            && self.document.get(id).is_none()
-        {
-            self.selection = None;
+        match &mut self.selection {
+            Some(Selection::Mark(id)) if self.document.get(*id).is_none() => {
+                self.selection = None;
+            }
+            Some(Selection::Layers(ids)) => {
+                ids.retain(|&id| {
+                    let layer = self.document.layer(id).expect("the selected layer exists");
+                    layers::visible_rect(&self.document, layer).is_some()
+                });
+                if ids.is_empty() {
+                    self.selection = None;
+                }
+            }
+            _ => {}
         }
     }
 

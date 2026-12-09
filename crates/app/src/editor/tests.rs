@@ -190,6 +190,54 @@ fn a_text_mark_finished_blank_is_removed_and_leaves_nothing_to_undo() {
 }
 
 #[test]
+fn dragging_a_text_corner_resizes_the_export_sprite_around_its_opposite_corner() {
+    let mut harness = harness();
+    harness.key_press(Key::T);
+    harness.run();
+    click(&mut harness, 180.0, 100.0);
+    type_text(&mut harness, "Resize me");
+    harness.key_press(Key::Enter);
+    harness.run();
+    let [original] = harness.state().document.annotations() else {
+        panic!("expected one text mark");
+    };
+    let original = original.clone();
+    let Shape::Text { origin, text } = &original.shape else {
+        panic!("expected a text mark");
+    };
+    let original_sprite = scattershot_render::text_label(text, &original.style).unwrap();
+    let (width, height) = (
+        original_sprite.width() as f32,
+        original_sprite.height() as f32,
+    );
+    let origin = scattershot_core::text_origin(*origin);
+    let opposite = origin.translate(width, height);
+    let from = screen(&harness, origin.x, origin.y);
+    let to = screen(&harness, origin.x - width * 0.2, origin.y - height * 0.75);
+    drag(&mut harness, from, to);
+
+    let [resized] = harness.state().document.annotations() else {
+        panic!("expected one resized text mark");
+    };
+    let Shape::Text { origin, text } = &resized.shape else {
+        panic!("expected a text mark");
+    };
+    let sprite = scattershot_render::text_label(text, &resized.style).unwrap();
+    assert!((resized.style.size / original.style.size - 1.75).abs() < 0.01);
+    assert!((sprite.width() as f32 - width * 1.75).abs() <= 2.0);
+    assert!((sprite.height() as f32 - height * 1.75).abs() <= 2.0);
+    assert_eq!(
+        scattershot_core::text_origin(*origin)
+            .translate(sprite.width() as f32, sprite.height() as f32),
+        opposite
+    );
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    assert_eq!(harness.state().document.annotations(), &[original]);
+}
+
+#[test]
 fn shift_enter_adds_a_newline_and_enter_finishes_the_comment() {
     let mut harness = harness();
     click(&mut harness, 100.0, 80.0);
@@ -281,6 +329,65 @@ fn draw_box(harness: &mut Harness<'_, Editor>) {
     drag(harness, from, to);
     harness.key_press(Key::V);
     harness.run();
+}
+
+#[test]
+fn a_box_corner_drag_reads_shift_until_the_pointer_is_released() {
+    let mut harness = harness();
+    draw_box(&mut harness);
+    let from = screen(&harness, 120.0, 90.0);
+    let to = screen(&harness, 220.0, 120.0);
+    let corners = |harness: &Harness<'_, Editor>, expected: Point| {
+        let [Shape::Box { rect }] = shapes(harness)[..] else {
+            panic!("expected one box");
+        };
+        assert_near(rect.min(), Point::new(20.0, 20.0));
+        assert_near(rect.max(), expected);
+    };
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.run();
+    harness.hover_at(to);
+    harness.run();
+    corners(&harness, Point::new(220.0, 120.0));
+
+    harness.event(Event::ModifiersChanged(Modifiers::SHIFT));
+    harness.run();
+    corners(&harness, Point::new(220.0, 160.0));
+
+    harness.event(Event::ModifiersChanged(Modifiers::NONE));
+    harness.drop_at(to);
+    harness.run();
+    corners(&harness, Point::new(220.0, 120.0));
+}
+
+#[test]
+fn a_shift_drag_on_a_note_corner_clamps_without_changing_its_ratio() {
+    let mut harness = harness();
+    harness.key_press(Key::N);
+    harness.run();
+    let (from, to) = (screen(&harness, 20.0, 20.0), screen(&harness, 120.0, 90.0));
+    drag(&mut harness, from, to);
+    harness.key_press(Key::Enter);
+    harness.run();
+    harness.key_press(Key::V);
+    harness.run();
+
+    harness.event(Event::ModifiersChanged(Modifiers::SHIFT));
+    let outside = screen(&harness, 390.0, 150.0);
+    drag(&mut harness, to, outside);
+
+    let [
+        Shape::Note {
+            target: NoteTarget::Region(rect),
+            ..
+        },
+    ] = shapes(&harness)[..]
+    else {
+        panic!("expected one region note");
+    };
+    assert_near(rect.min(), Point::new(20.0, 20.0));
+    assert_near(rect.max(), Point::new(20.0 + 180.0 / 0.7, 200.0));
 }
 
 #[test]

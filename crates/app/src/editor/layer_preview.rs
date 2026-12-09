@@ -5,7 +5,6 @@ use scattershot_core::{Document, Layer, LayerId, Point, Rect, Size};
 use scattershot_render::{Stamp, after_stamps, background_patch, layer_pixels, retyped_text};
 
 use super::image_texture::ImageTexture;
-use super::layers::LayerDrag;
 use super::view::View;
 use crate::screenshot::Screenshot;
 
@@ -36,11 +35,11 @@ impl LayerPreview {
         view: View,
         screenshot: &Screenshot,
         document: &Document,
-        drag: Option<LayerDrag>,
+        resizing: Option<(LayerId, Rect)>,
     ) {
         let stamps = after_stamps(document);
         self.layers.retain(|id, _| document.edit(*id).is_some());
-        self.prepare(ctx, screenshot, &stamps, drag);
+        self.prepare(ctx, screenshot, &stamps, resizing);
         self.base
             .get_or_insert_with(|| ImageTexture::screenshot(ctx, screenshot));
         let textures = || stamps.iter().map(|&stamp| self.cached_stamp(stamp));
@@ -73,7 +72,7 @@ impl LayerPreview {
         ctx: &Context,
         screenshot: &Screenshot,
         stamps: &[Stamp<'_>],
-        drag: Option<LayerDrag>,
+        resizing: Option<(LayerId, Rect)>,
     ) {
         let Screenshot {
             width,
@@ -105,9 +104,9 @@ impl LayerPreview {
                 } => {
                     // Stretch the previous raster during a resize; once settled,
                     // use the exact size that the exported text is fitted to.
-                    let raster_target = drag
-                        .filter(|drag| drag.id == layer.id)
-                        .map_or(target, |drag| drag.original);
+                    let raster_target = resizing
+                        .filter(|&(id, _)| id == layer.id)
+                        .map_or(target, |(_, original)| original);
                     let cached = self.layers.entry(layer.id).or_default();
                     cached.retype(ctx, screenshot, layer, text, raster_target);
                 }

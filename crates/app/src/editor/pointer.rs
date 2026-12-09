@@ -2,7 +2,7 @@ use egui::{Context, Event, PointerButton, Response};
 use scattershot_core::{AnnotationId, NoteTarget, Point, Rect, Shape};
 
 use super::gesture::{self, ActiveGesture, ArrowEnd, Gesture, Handle};
-use super::text_entry::TextEntry;
+use super::text_entry::{EntryTarget, TextEntry};
 use super::tool::Tool;
 use super::{Editor, Selection};
 
@@ -26,14 +26,17 @@ impl Editor {
                     .input(|input| input.pointer.press_origin())
                     .map_or(pointer, |press| view.to_image(press));
                 self.begin_drag(ctx, press, pointer);
+                ctx.request_repaint();
             }
             if (response.dragged_by(PointerButton::Primary) || stopped)
                 && let Some(active) = &mut self.gesture
             {
-                active.update(&mut self.document, pointer);
+                let keep_aspect = ctx.input(|input| input.modifiers.shift);
+                active.update(&mut self.document, pointer, keep_aspect);
             }
             if response.clicked_by(PointerButton::Primary) {
                 self.click(ctx, pointer, response.double_clicked());
+                ctx.request_repaint();
             }
         }
         if stopped {
@@ -47,7 +50,8 @@ impl Editor {
         self.finish_text_entry();
         if self.tool == Tool::Layers {
             let radius = self.viewport.view().length_to_image(GRAB_RADIUS);
-            if let Some(drag) = self.grab_layer(press, radius) {
+            let shift = ctx.input(|input| input.modifiers.shift);
+            if let Some(drag) = self.grab_layer(press, radius, shift) {
                 self.history.record(&self.document);
                 self.gesture = Some(ActiveGesture::Layer(drag));
             }
@@ -104,7 +108,11 @@ impl Editor {
                 id,
                 end: ArrowEnd::To,
             },
-            _ => Gesture::Resize { id, anchor: press },
+            _ => Gesture::Resize {
+                id,
+                anchor: press,
+                original: None,
+            },
         };
         self.selection = Some(Selection::Mark(id));
         self.gesture = Some(ActiveGesture::Mark {
@@ -131,7 +139,7 @@ impl Editor {
                     *target = NoteTarget::Point(anchor);
                 }
                 // The comment settles this record so undo removes the note and comment together.
-                self.text_entry = Some(TextEntry::new(Selection::Mark(id), String::new()));
+                self.text_entry = Some(TextEntry::new(EntryTarget::Mark(id), String::new()));
                 return;
             }
             if accidental {
@@ -160,8 +168,8 @@ impl Editor {
 
         match self.tool {
             Tool::Layers => {
-                // Alt may be released later in the same input frame.
-                let alt = ctx.input(|input| {
+                // A modifier may be released later in the same input frame.
+                let modifiers = ctx.input(|input| {
                     input
                         .events
                         .iter()
@@ -172,12 +180,12 @@ impl Editor {
                                 pressed: false,
                                 modifiers,
                                 ..
-                            } => Some(modifiers.alt),
+                            } => Some(*modifiers),
                             _ => None,
                         })
-                        .unwrap_or(false)
+                        .unwrap_or(input.modifiers)
                 });
-                self.click_layer(point, alt, double);
+                self.click_layer(point, modifiers, double);
             }
             Tool::Select | Tool::Arrow | Tool::Box => {
                 let hit = self.hit(ctx, point);
@@ -213,7 +221,7 @@ impl Editor {
 
     fn grabbed_handle(&self, press: Point) -> Option<(AnnotationId, Handle)> {
         let radius = self.viewport.view().length_to_image(GRAB_RADIUS);
-        let Selection::Mark(id) = self.selection? else {
+        let &Selection::Mark(id) = self.selection.as_ref()? else {
             return None;
         };
         let annotation = self.document.get(id)?;

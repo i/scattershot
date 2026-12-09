@@ -1,150 +1,123 @@
+use egui::Modifiers;
 use scattershot_core::{Document, Layer, LayerEdit, LayerId, LayerKind, Point, Rect};
 
-use super::gesture::clamp_to_image;
-use super::text_entry::TextEntry;
+use super::layer_drag::LayerDrag;
+use super::text_entry::{EntryTarget, TextEntry};
 use super::{Editor, Selection};
 
-pub(super) const HINT: &str = "Drag to move, resize at corners, Alt+click for the parent, double-click to retype, or Delete to remove.";
+pub(super) const HINT: &str = "Drag to move, corners to resize (Shift keeps proportions), Shift+click to add, double-click for the parent, Enter to retype, or Delete to remove.";
 
-#[derive(Clone, Copy, Debug)]
-pub(super) struct LayerDrag {
-    pub id: LayerId,
-    pub original: Rect,
-    press: Point,
-    corner: Option<usize>,
-}
-
-impl LayerDrag {
-    pub fn update(self, document: &mut Document, pointer: Point) {
-        let offset = Point::new(pointer.x - self.press.x, pointer.y - self.press.y).rounded();
-        let image = document.size();
-        let target = if let Some(index) = self.corner {
-            let corners = self.original.corners();
-            let anchor = corners[(index + 2) % 4];
-            let corner = corners[index];
-            let mut moved = clamp_to_image(corner.translate(offset.x, offset.y), image);
-            // Layer renderers need at least one pixel per axis. At the anchor,
-            // keep that pixel on the side where this drag started.
-            if moved.x == anchor.x {
-                moved.x += (corner.x - anchor.x).signum();
-            }
-            if moved.y == anchor.y {
-                moved.y += (corner.y - anchor.y).signum();
-            }
-            Rect::from_corners(anchor, moved)
-        } else {
-            let min = self.original.min();
-            let max = self.original.max();
-            self.original.translate(
-                offset.x.clamp(-min.x, image.width - max.x),
-                offset.y.clamp(-min.y, image.height - max.y),
-            )
-        };
-        let current_target = document.edit(self.id).map_or_else(
-            || {
-                document
-                    .layer(self.id)
-                    .expect("the dragged layer exists")
-                    .source
-            },
-            |edit| edit.target,
-        );
-        if target == current_target {
-            return;
-        }
-        let mut edit = current_edit(document, self.id);
-        edit.target = target;
-        document.set_edit(self.id, edit);
-    }
-}
+pub(super) const NESTED_SELECTION: &str =
+    "Cannot select a layer together with its parent or descendant.";
 
 impl Editor {
+    pub(super) fn selected_layers(&self) -> &[LayerId] {
+        match &self.selection {
+            Some(Selection::Layers(ids)) => ids,
+            _ => &[],
+        }
+    }
+
     pub(super) fn selected_layer(&self) -> Option<LayerId> {
-        match self.selection {
-            Some(Selection::Layer(id)) => Some(id),
+        match self.selected_layers() {
+            &[id] => Some(id),
             _ => None,
         }
     }
 
-    pub(super) fn click_layer(&mut self, point: Point, parent: bool, retype: bool) {
-        let id = if parent {
-            self.selected_layer()
-                .filter(|&id| {
-                    let layer = self.document.layer(id).expect("the selected layer exists");
-                    visible_rect(&self.document, layer).is_some_and(|rect| rect.contains(point))
-                })
-                .or_else(|| hit(&self.document, point))
-                .map(|id| {
-                    self.document
-                        .layer(id)
-                        .expect("the selected layer exists")
-                        .parent
-                        .unwrap_or(id)
-                })
+    pub(super) fn click_layer(&mut self, point: Point, modifiers: Modifiers, double: bool) {
+        self.clear_layer_selection_notice();
+        if modifiers.command {
+            self.select_layer(hit(&self.document, point));
+        } else if modifiers.shift {
+            if let Some(id) = hit(&self.document, point) {
+                if let Some(Selection::Layers(ids)) = &mut self.selection
+                    && let Some(index) = ids.iter().position(|&selected| selected == id)
+                {
+                    ids.remove(index);
+                    if ids.is_empty() {
+                        self.selection = None;
+                    }
+                } else {
+                    self.add_selected_layer(id);
+                }
+            }
+        } else if let Some(id) = self.selected_at(point) {
+            if double
+                && let Some(parent) = self
+                    .document
+                    .layer(id)
+                    .expect("the selected layer exists")
+                    .parent
+            {
+                self.select_layer(Some(parent));
+            }
         } else {
-            hit(&self.document, point)
-        };
-        self.selection = id.map(Selection::Layer);
-        if retype
-            && !parent
-            && let Some(id) = id
-        {
-            self.retype_layer(id);
+            self.select_layer(hit(&self.document, point));
         }
     }
 
-    pub(super) fn grab_layer(&mut self, press: Point, radius: f32) -> Option<LayerDrag> {
-        let selected = self.selected_layer().and_then(|id| {
-            let layer = self.document.layer(id).expect("the selected layer exists");
-            let rect = visible_rect(&self.document, layer)?;
-            let corner = if self.document.is_editable(id) {
-                rect.corners()
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, corner)| (index, corner.distance(press)))
-                    .filter(|&(_, distance)| distance <= radius)
-                    .min_by(|(_, a), (_, b)| a.total_cmp(b))
-                    .map(|(index, _)| index)
-            } else {
-                None
-            };
-            // An explicitly selected parent can be grabbed over its children.
-            (corner.is_some() || rect.contains(press)).then_some((id, rect, corner))
-        });
-        let grabbed = selected.or_else(|| {
+    pub(super) fn grab_layer(
+        &mut self,
+        press: Point,
+        radius: f32,
+        shift: bool,
+    ) -> Option<LayerDrag> {
+        self.clear_layer_selection_notice();
+        if let Some(id) = self.selected_layer()
+            && self.document.is_editable(id)
+            && let Some(rect) = self.layer_rect(id)
+            && let Some(corner) = closest_corner(rect, press, radius)
+        {
+            return Some(LayerDrag::resize(press, id, rect, corner));
+        }
+
+        if shift {
             let id = hit(&self.document, press)?;
-            let layer = self.document.layer(id).expect("the hit layer exists");
-            let rect = visible_rect(&self.document, layer).expect("a hit layer is visible");
-            Some((id, rect, None))
+            if !self.selected_layers().contains(&id) && !self.add_selected_layer(id) {
+                return None;
+            }
+        } else if self.selected_at(press).is_none() {
+            self.select_layer(hit(&self.document, press));
+        }
+
+        let ids = self.selected_layers();
+        if ids.is_empty() || ids.iter().any(|&id| !self.document.is_editable(id)) {
+            return None;
+        }
+        let rects = ids.iter().map(|&id| {
+            (
+                id,
+                self.layer_rect(id).expect("a selected layer is visible"),
+            )
         });
-        self.selection = grabbed.map(|(id, _, _)| Selection::Layer(id));
-        let (id, original, corner) = grabbed?;
-        self.document.is_editable(id).then_some(LayerDrag {
-            id,
-            original,
-            press,
-            corner,
-        })
+        Some(LayerDrag::move_layers(press, rects))
     }
 
-    pub(super) fn remove_layer(&mut self, id: LayerId) {
-        if !self.document.is_editable(id) || self.document.edit(id).is_some_and(|edit| edit.removed)
-        {
+    pub(super) fn remove_layers(&mut self) {
+        self.clear_layer_selection_notice();
+        let Some(Selection::Layers(ids)) = &self.selection else {
             return;
-        }
+        };
         self.history.record(&self.document);
-        let mut edit = current_edit(&self.document, id);
-        edit.removed = true;
-        self.document.set_edit(id, edit);
+        for &id in ids {
+            if self.document.is_editable(id) {
+                let mut edit = current_edit(&self.document, id);
+                edit.removed = true;
+                self.document.set_edit(id, edit);
+            }
+        }
         self.history.settle(&self.document);
+        self.drop_stale_selection();
     }
 
     pub(super) fn layer_lock_reason(&self) -> Option<&'static str> {
-        let id = self.selected_layer()?;
         let doc = &self.document;
-        if doc.is_editable(id) {
-            return None;
-        }
+        let id = self
+            .selected_layers()
+            .iter()
+            .copied()
+            .find(|&id| !doc.is_editable(id))?;
         let mut parent = doc.layer(id).expect("the selected layer exists").parent;
         while let Some(id) = parent {
             if doc.edit(id).is_some() {
@@ -155,7 +128,10 @@ impl Editor {
         Some("This layer cannot be edited: an edited layer sits inside it.")
     }
 
-    fn retype_layer(&mut self, id: LayerId) {
+    pub(super) fn retype_layer(&mut self) {
+        let Some(id) = self.selected_layer() else {
+            return;
+        };
         if !self.document.is_editable(id) {
             return;
         }
@@ -169,9 +145,77 @@ impl Editor {
             .and_then(|edit| edit.text.as_ref())
             .unwrap_or(text)
             .clone();
+        self.finish_drag();
         self.history.record(&self.document);
-        self.text_entry = Some(TextEntry::new(Selection::Layer(id), buffer));
+        self.text_entry = Some(TextEntry::new(EntryTarget::Layer(id), buffer));
     }
+
+    pub(super) fn clear_layer_selection_notice(&mut self) {
+        if self.status == NESTED_SELECTION {
+            HINT.clone_into(&mut self.status);
+        }
+    }
+
+    fn select_layer(&mut self, id: Option<LayerId>) {
+        match (&mut self.selection, id) {
+            (Some(Selection::Layers(ids)), Some(id)) => {
+                ids.clear();
+                ids.push(id);
+            }
+            (_, Some(id)) => self.selection = Some(Selection::Layers(vec![id])),
+            (_, None) => self.selection = None,
+        }
+    }
+
+    fn add_selected_layer(&mut self, id: LayerId) -> bool {
+        if self.selected_layers().iter().any(|&other| {
+            is_ancestor(&self.document, other, id) || is_ancestor(&self.document, id, other)
+        }) {
+            NESTED_SELECTION.clone_into(&mut self.status);
+            return false;
+        }
+        if let Some(Selection::Layers(ids)) = &mut self.selection {
+            ids.push(id);
+        } else {
+            self.select_layer(Some(id));
+        }
+        true
+    }
+
+    fn selected_at(&self, point: Point) -> Option<LayerId> {
+        self.selected_layers()
+            .iter()
+            .rev()
+            .copied()
+            .find(|&id| self.layer_rect(id).is_some_and(|rect| rect.contains(point)))
+    }
+
+    fn layer_rect(&self, id: LayerId) -> Option<Rect> {
+        visible_rect(
+            &self.document,
+            self.document.layer(id).expect("the selected layer exists"),
+        )
+    }
+}
+
+fn is_ancestor(document: &Document, ancestor: LayerId, mut id: LayerId) -> bool {
+    while let Some(parent) = document.layer(id).expect("the layer exists").parent {
+        if parent == ancestor {
+            return true;
+        }
+        id = parent;
+    }
+    false
+}
+
+fn closest_corner(rect: Rect, press: Point, radius: f32) -> Option<usize> {
+    rect.corners()
+        .into_iter()
+        .enumerate()
+        .map(|(index, corner)| (index, corner.distance(press)))
+        .filter(|&(_, distance)| distance <= radius)
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(index, _)| index)
 }
 
 pub(super) fn current_edit(document: &Document, id: LayerId) -> LayerEdit {

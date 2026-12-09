@@ -2,7 +2,7 @@ use egui::{Event, Key, Modifiers, PointerButton};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use scattershot_core::{Layer, LayerId, LayerKind, Point, Rect};
 
-use super::{Editor, Selection, click, drag, harness_with_layers, screen, type_text};
+use super::{Editor, click, drag, harness_with_layers, screen, type_text};
 
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
     Rect::from_corners(Point::new(left, top), Point::new(right, bottom))
@@ -38,21 +38,141 @@ fn drag_pixels(harness: &mut Harness<'_, Editor>, from: (f32, f32), to: (f32, f3
     drag(harness, start, end);
 }
 
-fn alt_click(harness: &mut Harness<'_, Editor>, x: f32, y: f32) {
+fn modified_click(harness: &mut Harness<'_, Editor>, x: f32, y: f32, modifiers: Modifiers) {
     let pos = screen(harness, x, y);
     harness.hover_at(pos);
     for pressed in [true, false] {
-        harness.event_modifiers(
-            Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::ALT,
-            },
-            Modifiers::ALT,
-        );
-        harness.run();
+        pointer_button(harness, pos, pressed, modifiers);
     }
+}
+
+fn pointer_button(
+    harness: &mut Harness<'_, Editor>,
+    pos: egui::Pos2,
+    pressed: bool,
+    modifiers: Modifiers,
+) {
+    harness.event_modifiers(
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers,
+        },
+        modifiers,
+    );
+    harness.run();
+}
+
+fn double_click(harness: &mut Harness<'_, Editor>, x: f32, y: f32) {
+    harness.run_steps(20);
+    click(harness, x, y);
+    click(harness, x, y);
+}
+
+fn nested_layers() -> Vec<Layer> {
+    let grandchild = Layer {
+        id: LayerId(2),
+        parent: Some(LayerId(1)),
+        source: rect(65.0, 52.0, 90.0, 68.0),
+        kind: LayerKind::Region,
+    };
+    vec![region(), child(LayerKind::Region), grandchild]
+}
+
+fn sibling_layers() -> Vec<Layer> {
+    let first = region();
+    let second = Layer {
+        id: LayerId(1),
+        source: first.source.translate(160.0, 0.0),
+        ..first.clone()
+    };
+    vec![first, second]
+}
+
+fn select_siblings(harness: &mut Harness<'_, Editor>) {
+    click(harness, 80.0, 60.0);
+    modified_click(harness, 240.0, 60.0, Modifiers::SHIFT);
+}
+
+#[test]
+fn shift_click_adds_and_toggles_sibling_layers() {
+    let mut harness = harness(sibling_layers());
+    select_siblings(&mut harness);
+    assert_eq!(harness.state().selected_layers(), &[LayerId(0), LayerId(1)]);
+
+    modified_click(&mut harness, 80.0, 60.0, Modifiers::SHIFT);
+    assert_eq!(harness.state().selected_layers(), &[LayerId(1)]);
+}
+
+#[test]
+fn dragging_one_selected_layer_moves_both_and_undo_restores_both() {
+    let mut harness = harness(sibling_layers());
+    select_siblings(&mut harness);
+    drag_pixels(&mut harness, (80.0, 60.0), (350.0, 80.0));
+
+    let document = &harness.state().document;
+    assert_eq!(
+        document.edit(LayerId(0)).unwrap().target,
+        rect(160.0, 50.0, 240.0, 110.0)
+    );
+    assert_eq!(
+        document.edit(LayerId(1)).unwrap().target,
+        rect(320.0, 50.0, 400.0, 110.0)
+    );
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    let document = &harness.state().document;
+    assert!(document.edit(LayerId(0)).is_none());
+    assert!(document.edit(LayerId(1)).is_none());
+}
+
+#[test]
+fn shift_drag_adds_a_sibling_and_moves_both() {
+    let mut harness = harness(sibling_layers());
+    click(&mut harness, 80.0, 60.0);
+    let start = screen(&harness, 240.0, 60.0);
+    let end = screen(&harness, 260.0, 80.0);
+    harness.hover_at(start);
+    pointer_button(&mut harness, start, true, Modifiers::SHIFT);
+    harness.event_modifiers(Event::PointerMoved(end), Modifiers::SHIFT);
+    harness.run();
+    pointer_button(&mut harness, end, false, Modifiers::SHIFT);
+
+    let document = &harness.state().document;
+    assert_eq!(
+        document.edit(LayerId(0)).unwrap().target,
+        rect(60.0, 50.0, 140.0, 110.0)
+    );
+    assert_eq!(
+        document.edit(LayerId(1)).unwrap().target,
+        rect(220.0, 50.0, 300.0, 110.0)
+    );
+}
+
+#[test]
+fn delete_removes_both_selected_layers_as_one_undo_step() {
+    let mut harness = harness(sibling_layers());
+    select_siblings(&mut harness);
+    harness.key_press(Key::Delete);
+    harness.run();
+    assert!(harness.state().document.edit(LayerId(0)).unwrap().removed);
+    assert!(harness.state().document.edit(LayerId(1)).unwrap().removed);
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    let document = &harness.state().document;
+    assert!(document.edit(LayerId(0)).is_none());
+    assert!(document.edit(LayerId(1)).is_none());
+}
+
+#[test]
+fn shift_click_refuses_a_child_of_a_selected_layer() {
+    let mut harness = harness(vec![region(), child(LayerKind::Region)]);
+    click(&mut harness, 50.0, 60.0);
+    modified_click(&mut harness, 80.0, 60.0, Modifiers::SHIFT);
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(0)));
+    harness.get_by_label("Cannot select a layer together with its parent or descendant.");
 }
 
 #[test]
@@ -126,14 +246,15 @@ fn delete_removes_the_selected_layer() {
 }
 
 #[test]
-fn double_click_retypes_a_text_layer_with_its_current_text() {
+fn enter_retypes_a_text_layer_with_its_current_text() {
     let mut layer = region();
     layer.kind = LayerKind::Text {
         text: "Original".into(),
     };
     let mut harness = harness(vec![layer]);
     click(&mut harness, 80.0, 60.0);
-    click(&mut harness, 80.0, 60.0);
+    harness.key_press(Key::Enter);
+    harness.run();
     assert_eq!(
         harness.state().text_entry.as_ref().unwrap().buffer,
         "Original"
@@ -151,7 +272,8 @@ fn double_click_retypes_a_text_layer_with_its_current_text() {
 
     harness.run_steps(20);
     click(&mut harness, 80.0, 60.0);
-    click(&mut harness, 80.0, 60.0);
+    harness.key_press(Key::Enter);
+    harness.run();
     assert_eq!(
         harness.state().text_entry.as_ref().unwrap().buffer,
         "Replacement"
@@ -159,53 +281,34 @@ fn double_click_retypes_a_text_layer_with_its_current_text() {
 }
 
 #[test]
-fn alt_click_walks_outward_from_the_smallest_layer() {
-    let mut grandchild = child(LayerKind::Region);
-    grandchild.id = LayerId(2);
-    grandchild.parent = Some(LayerId(1));
-    grandchild.source = rect(65.0, 52.0, 90.0, 68.0);
-    let mut harness = harness(vec![region(), child(LayerKind::Region), grandchild]);
+fn double_click_climbs_two_parents_and_stays_at_the_top() {
+    let mut harness = harness(nested_layers());
     click(&mut harness, 80.0, 60.0);
-    assert_eq!(
-        harness.state().selection,
-        Some(Selection::Layer(LayerId(2)))
-    );
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(2)));
 
-    alt_click(&mut harness, 80.0, 60.0);
-    assert_eq!(
-        harness.state().selection,
-        Some(Selection::Layer(LayerId(1)))
-    );
-    alt_click(&mut harness, 80.0, 60.0);
-    assert_eq!(
-        harness.state().selection,
-        Some(Selection::Layer(LayerId(0)))
-    );
+    for id in [LayerId(1), LayerId(0), LayerId(0)] {
+        double_click(&mut harness, 80.0, 60.0);
+        assert_eq!(harness.state().selected_layer(), Some(id));
+    }
 }
 
 #[test]
-fn alt_click_on_an_unrelated_layer_selects_the_parent_under_the_pointer() {
-    let mut other_parent = region();
-    other_parent.id = LayerId(2);
-    other_parent.source = other_parent.source.translate(180.0, 0.0);
-    let mut other_child = child(LayerKind::Region);
-    other_child.id = LayerId(3);
-    other_child.parent = Some(other_parent.id);
-    other_child.source = other_child.source.translate(180.0, 0.0);
-    let mut harness = harness(vec![
-        region(),
-        child(LayerKind::Region),
-        other_parent,
-        other_child,
-    ]);
+fn a_single_click_inside_the_widened_selection_keeps_it() {
+    let mut harness = harness(nested_layers());
+    click(&mut harness, 50.0, 60.0);
     click(&mut harness, 80.0, 60.0);
 
-    alt_click(&mut harness, 260.0, 60.0);
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(0)));
+}
 
-    assert_eq!(
-        harness.state().selection,
-        Some(Selection::Layer(LayerId(2)))
-    );
+#[test]
+fn command_click_selects_the_smallest_layer_in_a_widened_selection() {
+    let mut harness = harness(nested_layers());
+    double_click(&mut harness, 80.0, 60.0);
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(1)));
+    modified_click(&mut harness, 80.0, 60.0, Modifiers::COMMAND);
+
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(2)));
 }
 
 #[test]
@@ -217,12 +320,10 @@ fn a_child_of_an_edited_layer_cannot_be_changed() {
     drag_pixels(&mut harness, (50.0, 60.0), (150.0, 60.0));
     let before = harness.state().document.snapshot();
 
-    click(&mut harness, 175.0, 60.0);
-    click(&mut harness, 175.0, 60.0);
-    assert_eq!(
-        harness.state().selection,
-        Some(Selection::Layer(LayerId(1)))
-    );
+    modified_click(&mut harness, 175.0, 60.0, Modifiers::COMMAND);
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(1)));
     assert!(harness.state().text_entry.is_none());
     harness.get_by_label("This layer cannot be edited: an edited layer contains it.");
 
@@ -238,7 +339,8 @@ fn a_parent_of_an_edited_layer_cannot_be_changed() {
     drag_pixels(&mut harness, (75.0, 60.0), (85.0, 60.0));
     let before = harness.state().document.snapshot();
 
-    alt_click(&mut harness, 85.0, 60.0);
+    click(&mut harness, 85.0, 60.0);
+    double_click(&mut harness, 85.0, 60.0);
     harness.key_press(Key::Backspace);
     harness.run();
     harness.get_by_label("This layer cannot be edited: an edited layer sits inside it.");
@@ -278,6 +380,42 @@ fn resizing_a_layer_past_the_image_edges_clamps_the_dragged_corner() {
 
     let edit = harness.state().document.edit(LayerId(0)).unwrap();
     assert_eq!(edit.target, rect(40.0, 30.0, 400.0, 200.0));
+}
+
+#[test]
+fn shift_during_a_corner_drag_keeps_the_ratio_even_at_the_image_edge() {
+    let mut harness = harness(vec![region()]);
+    click(&mut harness, 80.0, 60.0);
+    let start = screen(&harness, 120.0, 90.0);
+    let end = screen(&harness, 180.0, 150.0);
+    harness.hover_at(start);
+    harness.drag_at(start);
+    harness.run();
+    harness.hover_at(end);
+
+    for (modifiers, expected) in [
+        (Modifiers::NONE, rect(40.0, 30.0, 180.0, 150.0)),
+        (Modifiers::SHIFT, rect(40.0, 30.0, 200.0, 150.0)),
+        (Modifiers::NONE, rect(40.0, 30.0, 180.0, 150.0)),
+    ] {
+        harness.event(Event::ModifiersChanged(modifiers));
+        harness.run();
+        assert_eq!(
+            harness.state().document.edit(LayerId(0)).unwrap().target,
+            expected
+        );
+    }
+
+    let edge = screen(&harness, 350.0, 210.0);
+    harness.hover_at(edge);
+    harness.run();
+    harness.event(Event::ModifiersChanged(Modifiers::SHIFT));
+    harness.drop_at(edge);
+    harness.run();
+    let target = harness.state().document.edit(LayerId(0)).unwrap().target;
+    assert_eq!(target.min(), Point::new(40.0, 30.0));
+    assert_eq!(target.max().y, 200.0);
+    assert!((target.width() / target.height() - 4.0 / 3.0).abs() < 0.0001);
 }
 
 #[test]

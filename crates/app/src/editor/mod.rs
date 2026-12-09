@@ -7,6 +7,7 @@ mod detection;
 mod gesture;
 mod history;
 mod image_texture;
+mod layer_drag;
 mod layer_preview;
 mod layers;
 mod pointer;
@@ -37,10 +38,10 @@ use self::view::Viewport;
 use crate::clipboard::SystemClipboard;
 use crate::screenshot::Screenshot;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Debug, PartialEq, Eq)]
 enum Selection {
     Mark(AnnotationId),
-    Layer(LayerId),
+    Layers(Vec<LayerId>),
 }
 
 pub struct Editor {
@@ -107,7 +108,12 @@ impl Editor {
 
     fn status_bar(&self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.label(self.layer_lock_reason().unwrap_or(&self.status));
+            let status = if self.status == layers::NESTED_SELECTION {
+                &self.status
+            } else {
+                self.layer_lock_reason().unwrap_or(&self.status)
+            };
+            ui.label(status);
             if let Some(notice) = self.detection.notice() {
                 ui.weak(notice);
             }
@@ -129,11 +135,7 @@ impl Editor {
         let ctx = ui.ctx();
         self.viewport.layout(rect, ctx.pixels_per_point());
         self.viewport.navigate(ui, &response);
-        let selection_before = self.selection;
         self.handle_pointer(ctx, &response);
-        if self.selection != selection_before {
-            ctx.request_repaint();
-        }
         let hover = response
             .hover_pos()
             .map(|pointer| self.viewport.view().to_image(pointer));

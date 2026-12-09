@@ -18,5 +18,5 @@ pub use composite::composite;
 pub use fill::background_patch;
 pub use layers::{Stamp, after, after_stamps, layer_pixels};
 pub use retype::retyped_text;
-pub use sprite::{badge, note_label, text_label};
+pub use sprite::{badge, note_label, text_label, text_label_size};
 pub use tiny_skia::Pixmap;

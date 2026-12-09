@@ -27,12 +27,18 @@ impl Editor {
         let view = self.viewport.view();
         let image = self.document.size();
         painter.rect_filled(rect, 0.0, CANVAS_BACKGROUND);
-        let drag = match self.gesture {
-            Some(ActiveGesture::Layer(drag)) => Some(drag),
+        let resizing = match &self.gesture {
+            Some(ActiveGesture::Layer(drag)) => drag.resize_original(),
             _ => None,
         };
-        self.layer_preview
-            .paint(ctx, painter, view, &self.screenshot, &self.document, drag);
+        self.layer_preview.paint(
+            ctx,
+            painter,
+            view,
+            &self.screenshot,
+            &self.document,
+            resizing,
+        );
 
         let mut selection = None;
         for (annotation, number) in self.document.numbered() {
@@ -40,7 +46,12 @@ impl Editor {
             paint_annotation(painter, &view, annotation, &sprites);
             if self.selection == Some(Selection::Mark(annotation.id)) {
                 let bounds = view.rect_to_screen(gesture::bounds(annotation, &sprites));
-                let handles = gesture::handles(annotation);
+                let handles = match (&annotation.shape, sprites.first()) {
+                    (Shape::Text { .. }, Some(sprite)) => {
+                        gesture::corner_handles(sprite.rect).collect()
+                    }
+                    _ => gesture::handles(annotation),
+                };
                 selection = Some((bounds, handles));
             }
         }
@@ -57,9 +68,9 @@ impl Editor {
     }
 
     fn paint_layer_selection(&self, painter: &Painter, view: View, hover: Option<Point>) {
-        let selected = self.selected_layer();
+        let selected = self.selected_layers();
         if let Some(id) = hover.and_then(|point| layers::hit(&self.document, point))
-            && Some(id) != selected
+            && !selected.contains(&id)
         {
             let layer = self.document.layer(id).expect("the hovered layer exists");
             let rect =
@@ -71,19 +82,25 @@ impl Editor {
                 StrokeKind::Middle,
             );
         }
-        if let Some(id) = selected {
+        let mut group_bounds = Rect::NOTHING;
+        for &id in selected {
             let layer = self.document.layer(id).expect("the selected layer exists");
-            let visible = layers::visible_rect(&self.document, layer);
-            let rect = visible.unwrap_or(layer.source);
-            let handles = visible.filter(|_| self.document.is_editable(id));
+            let rect =
+                layers::visible_rect(&self.document, layer).expect("the selected layer is visible");
+            let bounds = view.rect_to_screen(rect);
+            group_bounds = group_bounds.union(bounds);
+            let handles = (selected.len() == 1 && self.document.is_editable(id)).then_some(rect);
             paint_selection(
                 painter,
-                view.rect_to_screen(rect),
+                bounds,
                 handles
                     .into_iter()
                     .flat_map(|rect| rect.corners())
                     .map(|point| view.to_screen(point)),
             );
+        }
+        if selected.len() > 1 {
+            paint_selection(painter, group_bounds, std::iter::empty());
         }
     }
 }
