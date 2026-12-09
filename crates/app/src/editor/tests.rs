@@ -1,5 +1,6 @@
 mod guides;
 mod layers;
+mod selection;
 mod toolbar;
 
 use std::sync::mpsc;
@@ -200,7 +201,7 @@ fn filled_ellipses_select_from_inside_but_not_from_a_bounds_corner() {
 #[test]
 fn draw_records_the_drag_in_image_pixels_and_undo_removes_it() {
     let mut harness = harness();
-    harness.key_press(Key::P);
+    harness.key_press(Key::D);
     harness.run();
     let from = screen(&harness, 50.0, 50.0);
     let to = screen(&harness, 150.0, 90.0);
@@ -235,7 +236,7 @@ fn draw_records_the_drag_in_image_pixels_and_undo_removes_it() {
 #[test]
 fn a_tiny_stroke_is_dropped_without_undo_history() {
     let mut harness = harness();
-    harness.key_press(Key::P);
+    harness.key_press(Key::D);
     harness.run();
     let from = screen(&harness, 50.0, 50.0);
     drag(&mut harness, from, from + vec2(7.0, 0.0));
@@ -246,7 +247,7 @@ fn a_tiny_stroke_is_dropped_without_undo_history() {
 #[test]
 fn select_moves_a_stroke_from_near_its_path_and_can_delete_it() {
     let mut harness = harness();
-    harness.key_press(Key::P);
+    harness.key_press(Key::D);
     harness.run();
     let start = screen(&harness, 50.0, 50.0);
     let end = screen(&harness, 150.0, 90.0);

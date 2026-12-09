@@ -77,6 +77,21 @@ pub(crate) fn editor_viewport(title: &str) -> ViewportBuilder {
         .with_titlebar_buttons_shown(true)
 }
 
+pub(crate) fn editor_titlebar_height(ui: &Ui) -> Option<f32> {
+    let (native_height, installed_toolbar) = ui.input(|input| {
+        input
+            .viewport()
+            .title
+            .as_deref()
+            .and_then(platform::editor_titlebar_height)
+    })?;
+    if installed_toolbar {
+        // AppKit can finish updating its layout rect after this paint.
+        ui.ctx().request_repaint();
+    }
+    (native_height > 0.0).then(|| native_height / ui.ctx().zoom_factor())
+}
+
 struct OneShot<'a> {
     initial_capture: Option<Capture>,
     session: Session,

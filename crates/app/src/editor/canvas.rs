@@ -18,6 +18,8 @@ use super::{Editor, Selection, layers};
 pub(super) const SELECTION_COLOR: Color32 = Color32::from_rgb(10, 132, 255);
 pub(super) const HANDLE_RADIUS: f32 = 5.0;
 
+const HALO_WIDTH: f32 = 6.0;
+
 const GUIDE_COLOR: Color32 = Color32::from_rgb(255, 46, 154);
 
 impl Editor {
@@ -54,21 +56,24 @@ impl Editor {
         let mut selection = None;
         for annotation in self.document.annotations() {
             let sprite = self.sprites.place(ctx, annotation);
-            paint_annotation(painter, &view, annotation, sprite);
-            if self.selection == Some(Selection::Mark(annotation.id)) {
-                let bounds = view.rect_to_screen(gesture::bounds(annotation, sprite));
-                let handles = if let Some(sprite) = sprite {
-                    gesture::corner_handles(sprite.rect).collect()
-                } else {
-                    gesture::handles(annotation)
-                };
-                selection = Some((bounds, handles));
+            let selected = self.selection == Some(Selection::Mark(annotation.id));
+            paint_annotation(painter, &view, annotation, sprite, selected);
+            if selected {
+                selection = Some((annotation, sprite));
             }
         }
-        if let Some((bounds, handles)) = selection {
-            paint_selection(
+        if let Some((annotation, sprite)) = selection {
+            if matches!(annotation.shape, Shape::Text { .. }) {
+                let bounds = view.rect_to_screen(gesture::bounds(annotation, sprite));
+                paint_selection_frame(painter, bounds);
+            }
+            let handles = if let Some(sprite) = sprite {
+                gesture::corner_handles(sprite.rect).collect()
+            } else {
+                gesture::handles(annotation)
+            };
+            paint_handles(
                 painter,
-                bounds,
                 handles.into_iter().map(|(_, point)| view.to_screen(point)),
             );
         }
@@ -203,6 +208,7 @@ fn paint_annotation(
     view: &View,
     annotation: &Annotation,
     sprite: Option<PlacedSprite>,
+    selected: bool,
 ) {
     let style = &annotation.style;
     let color = match annotation.shape {
@@ -211,26 +217,45 @@ fn paint_annotation(
     };
     let color = color32(color);
     let stroke = Stroke::new(view.length_to_screen(style.size), color);
+    let halo = selected.then(|| {
+        Stroke::new(
+            stroke.width + HALO_WIDTH,
+            SELECTION_COLOR.gamma_multiply(0.5),
+        )
+    });
     match &annotation.shape {
         Shape::Arrow { from, to } => {
             let geometry = arrow_geometry(*from, *to, style);
-            let tail = view.to_screen(*from);
-            painter.line_segment([tail, view.to_screen(geometry.shaft_end)], stroke);
-            // The exporter strokes the shaft with a round cap; egui's segments
-            // are butt-ended, so the cap is drawn as a disc.
-            painter.circle_filled(tail, stroke.width / 2.0, color);
+            let shaft = [*from, geometry.shaft_end].map(|point| view.to_screen(point));
+            let head = geometry.head.map(|point| view.to_screen(point));
+            if let Some(halo) = halo {
+                paint_arrow_shaft(painter, shaft, halo);
+                painter.add(EguiShape::convex_polygon(
+                    head.to_vec(),
+                    halo.color,
+                    Stroke::new(HALO_WIDTH, halo.color),
+                ));
+            }
+            paint_arrow_shaft(painter, shaft, stroke);
             painter.add(EguiShape::convex_polygon(
-                geometry
-                    .head
-                    .iter()
-                    .map(|point| view.to_screen(*point))
-                    .collect(),
+                head.to_vec(),
                 color,
                 Stroke::NONE,
             ));
         }
         Shape::Rect { rect, filled } => {
             let bounds = view.rect_to_screen(*rect);
+            if let Some(halo) = halo {
+                let (outline, kind) = if *filled {
+                    (
+                        Stroke::new(HALO_WIDTH / 2.0, halo.color),
+                        StrokeKind::Outside,
+                    )
+                } else {
+                    (halo, StrokeKind::Middle)
+                };
+                painter.rect_stroke(bounds, 0.0, outline, kind);
+            }
             if *filled {
                 painter.rect_filled(bounds, 0.0, color);
             } else {
@@ -240,6 +265,14 @@ fn paint_annotation(
         Shape::Ellipse { rect, filled } => {
             let bounds = view.rect_to_screen(*rect);
             let radius = bounds.size() / 2.0;
+            if let Some(halo) = halo {
+                let outline = if *filled {
+                    Stroke::new(HALO_WIDTH, halo.color)
+                } else {
+                    halo
+                };
+                painter.add(EguiShape::ellipse_stroke(bounds.center(), radius, outline));
+            }
             painter.add(if *filled {
                 EguiShape::ellipse_filled(bounds.center(), radius, color)
             } else {
@@ -248,14 +281,14 @@ fn paint_annotation(
         }
         Shape::Stroke { points } => {
             if let [first, .., last] = points.as_slice() {
-                painter.add(EguiShape::line(
-                    smooth_stroke(points)
-                        .map(|point| view.to_screen(point))
-                        .collect(),
-                    stroke,
-                ));
-                painter.circle_filled(view.to_screen(*first), stroke.width / 2.0, color);
-                painter.circle_filled(view.to_screen(*last), stroke.width / 2.0, color);
+                let path: Vec<_> = smooth_stroke(points)
+                    .map(|point| view.to_screen(point))
+                    .collect();
+                let caps = [*first, *last].map(|point| view.to_screen(point));
+                if let Some(halo) = halo {
+                    paint_freehand(painter, path.clone(), caps, halo);
+                }
+                paint_freehand(painter, path, caps, stroke);
             }
         }
         Shape::Text { .. } => {}
@@ -271,13 +304,34 @@ fn paint_annotation(
     }
 }
 
-fn paint_selection(painter: &Painter, bounds: Rect, handles: impl Iterator<Item = egui::Pos2>) {
+fn paint_arrow_shaft(painter: &Painter, shaft: [Pos2; 2], stroke: Stroke) {
+    painter.line_segment(shaft, stroke);
+    // The exporter rounds the tail, but egui's segments are butt-ended.
+    painter.circle_filled(shaft[0], stroke.width / 2.0, stroke.color);
+}
+
+fn paint_freehand(painter: &Painter, path: Vec<Pos2>, caps: [Pos2; 2], stroke: Stroke) {
+    painter.add(EguiShape::line(path, stroke));
+    for cap in caps {
+        painter.circle_filled(cap, stroke.width / 2.0, stroke.color);
+    }
+}
+
+fn paint_selection(painter: &Painter, bounds: Rect, handles: impl Iterator<Item = Pos2>) {
+    paint_selection_frame(painter, bounds);
+    paint_handles(painter, handles);
+}
+
+fn paint_selection_frame(painter: &Painter, bounds: Rect) {
     painter.rect_stroke(
         bounds.expand(4.0),
         2.0,
         Stroke::new(1.0, SELECTION_COLOR),
         StrokeKind::Outside,
     );
+}
+
+fn paint_handles(painter: &Painter, handles: impl Iterator<Item = Pos2>) {
     for handle in handles {
         painter.circle_filled(handle, HANDLE_RADIUS, Color32::WHITE);
         painter.circle_stroke(handle, HANDLE_RADIUS, Stroke::new(1.5, SELECTION_COLOR));

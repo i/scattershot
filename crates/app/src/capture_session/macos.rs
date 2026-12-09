@@ -1,9 +1,10 @@
 use egui::CursorIcon;
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, available};
+use objc2::{MainThreadMarker, MainThreadOnly, available};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSCursor, NSScreenSaverWindowLevel, NSWindow,
-    NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSApplication, NSApplicationActivationPolicy, NSCursor, NSScreenSaverWindowLevel,
+    NSTitlebarSeparatorStyle, NSToolbar, NSWindow, NSWindowAnimationBehavior,
+    NSWindowCollectionBehavior, NSWindowToolbarStyle,
 };
 use objc2_foundation::NSString;
 use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
@@ -17,7 +18,7 @@ pub(super) fn configure_event_loop(options: &mut eframe::NativeOptions, activate
 }
 
 pub(super) fn prepare_overlay(title: &str) {
-    if let Some(window) = overlay_window(title) {
+    if let Some(window) = window_with_title(title) {
         window.setLevel(NSScreenSaverWindowLevel);
         window.setCollectionBehavior(
             NSWindowCollectionBehavior::CanJoinAllSpaces
@@ -44,13 +45,32 @@ pub(super) fn activate() {
 
 pub(super) fn focus_overlay(title: &str) {
     activate();
-    if let Some(window) = overlay_window(title) {
+    if let Some(window) = window_with_title(title) {
         window.makeKeyAndOrderFront(None);
     }
 }
 
 pub(super) fn overlay_is_key(title: &str) -> bool {
-    application().isActive() && overlay_window(title).is_some_and(|window| window.isKeyWindow())
+    application().isActive() && window_with_title(title).is_some_and(|window| window.isKeyWindow())
+}
+
+pub(super) fn editor_titlebar_height(title: &str) -> Option<(f32, bool)> {
+    let window = window_with_title(title)?;
+    let installed_toolbar = available!(macos = 11.0) && window.toolbar().is_none();
+    if installed_toolbar {
+        // Let AppKit position the traffic lights through resize and fullscreen.
+        // The viewport already hides the title and makes the titlebar transparent.
+        let identifier = NSString::from_str("Scattershot.Editor");
+        let toolbar = NSToolbar::initWithIdentifier(window.mtm().alloc(), &identifier);
+        window.setToolbarStyle(NSWindowToolbarStyle::Unified);
+        window.setToolbar(Some(&toolbar));
+        window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
+    }
+
+    // The full-size content view includes the titlebar; the layout rect excludes it.
+    let layout = window.contentLayoutRect();
+    let height = window.frame().size.height - (layout.origin.y + layout.size.height);
+    Some((height as f32, installed_toolbar))
 }
 
 pub(super) fn set_regular_policy(regular: bool) -> Result<(), String> {
@@ -69,14 +89,13 @@ pub(super) fn set_regular_policy(regular: bool) -> Result<(), String> {
 }
 
 fn application() -> Retained<NSApplication> {
-    let main_thread = MainThreadMarker::new().expect("overlay windows run on the main thread");
+    let main_thread = MainThreadMarker::new().expect("native windows run on the main thread");
     NSApplication::sharedApplication(main_thread)
 }
 
-fn overlay_window(title: &str) -> Option<Retained<NSWindow>> {
+fn window_with_title(title: &str) -> Option<Retained<NSWindow>> {
     let title = NSString::from_str(title);
-    // Immediate viewports don't expose native handles. Match only the named overlay,
-    // not every app window: editors must stay at their ordinary window level.
+    // Immediate viewports don't expose native handles.
     application()
         .windows()
         .iter()

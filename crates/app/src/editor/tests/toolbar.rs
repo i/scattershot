@@ -29,6 +29,49 @@ fn toolbar_tool_icons_select_their_tool_and_paint_the_key_on_the_button() {
 }
 
 #[test]
+fn toolbar_tools_and_stroke_sizes_share_square_cells_with_inset_keys() {
+    let mut harness = harness();
+    harness.set_size(vec2(1280.0, 860.0)).run();
+    let size_cell = harness.get_by_label("M").rect();
+    for label in [
+        "Scattershot",
+        "Color picker",
+        "Undo",
+        "Redo",
+        "Save",
+        "Copy",
+    ] {
+        let cell = harness.get_by_label(label).rect();
+        assert_eq!(cell.center().y, size_cell.center().y, "{label} is off-row");
+    }
+    for tool in Tool::ALL {
+        harness.get_by_label(tool.label()).click();
+        harness.run();
+
+        let cell = harness.get_by_label(tool.label()).rect();
+        assert_eq!(cell.width(), cell.height(), "{tool:?} is not square");
+        assert_eq!(cell.size(), size_cell.size(), "{tool:?} differs from M");
+        assert_eq!(cell.center().y, size_cell.center().y, "{tool:?} is off-row");
+
+        let key = tool.key().name();
+        let key_bounds = harness.output().shapes.iter().find_map(|clipped| {
+            let Shape::Text(text) = &clipped.shape else {
+                return None;
+            };
+            (text.galley.text() == key && cell.contains(text.pos))
+                .then(|| text.visual_bounding_rect())
+        });
+        let key_bounds = key_bounds.expect("the tool should paint its hotkey");
+        assert!(
+            cell.shrink(1.0).contains_rect(key_bounds)
+                && key_bounds.min.x > cell.center().x
+                && key_bounds.min.y > cell.center().y,
+            "{key} is not inset in the bottom-right of {tool:?}: {key_bounds:?} in {cell:?}"
+        );
+    }
+}
+
+#[test]
 fn toolbar_marks_layers_selected_when_the_editor_opens() {
     let harness = harness();
     let layers = harness.get_by_role_and_label(Role::Button, "Layers");

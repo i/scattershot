@@ -41,7 +41,7 @@ impl Tool {
             Tool::Arrow => Key::A,
             Tool::Outline => Key::R,
             Tool::Filled => Key::F,
-            Tool::Draw => Key::P,
+            Tool::Draw => Key::D,
             Tool::Layers => Key::L,
         }
     }

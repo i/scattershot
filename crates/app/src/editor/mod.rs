@@ -119,10 +119,11 @@ impl Editor {
             self.status = status;
         }
         shortcuts::handle(self, ui);
+        let row_height = toolbar::row_height(ui);
         Panel::top("toolbar")
-            .exact_size(toolbar::height(ui))
+            .exact_size(toolbar::height(ui, row_height))
             .frame(toolbar::frame())
-            .show(ui, |ui| toolbar::show(self, ui));
+            .show(ui, |ui| toolbar::show(self, ui, row_height));
         Panel::bottom("status")
             .show_separator_line(false)
             .frame(

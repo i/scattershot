@@ -14,6 +14,10 @@ pub(super) fn overlay_is_key(_title: &str) -> bool {
     true
 }
 
+pub(super) fn editor_titlebar_height(_title: &str) -> Option<(f32, bool)> {
+    None
+}
+
 pub(super) fn set_regular_policy(_regular: bool) -> Result<(), String> {
     Ok(())
 }
