@@ -5,7 +5,7 @@ use super::layer_drag::LayerDrag;
 use super::text_entry::{EntryTarget, TextEntry};
 use super::{Editor, Selection};
 
-pub(super) const HINT: &str = "Drag to move or resize · Shift+click to add · Cmd+C/V to copy/paste · Enter to retype · Delete to remove";
+pub(super) const HINT: &str = "Drag to move or resize · Shift+click to add · ⌘C/V to copy/paste · Enter to retype · Delete to remove";
 
 pub(super) const NESTED_SELECTION: &str =
     "Cannot select a layer together with its parent or descendant.";

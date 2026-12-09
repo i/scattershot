@@ -1,69 +1,207 @@
+mod overlay;
+
+#[cfg(target_os = "macos")]
+#[path = "capture_session/macos.rs"]
+mod platform;
+
+#[cfg(not(target_os = "macos"))]
+#[path = "capture_session/other.rs"]
+mod platform;
+
+#[cfg(test)]
+mod tests;
+
 use std::io::Write;
 use std::path::PathBuf;
 
-use egui::{CentralPanel, Frame, Ui, ViewportBuilder, ViewportCommand, ViewportId};
+use egui::{Context, Ui, ViewportBuilder, ViewportCommand, ViewportId};
 use scattershot_core::Document;
 
-use crate::capture::{self, Capture, DisplayCapture};
+use crate::capture::{self, Capture, CaptureError};
 use crate::clipboard::SystemClipboard;
-use crate::crop::{Crop, CropOutcome};
+use crate::crop::CropOutcome;
+use crate::editor::Editor;
 use crate::export;
 use crate::screenshot::Screenshot;
 
-#[cfg(target_os = "macos")]
-mod macos;
-
-#[cfg(not(target_os = "macos"))]
-mod other;
-
-#[cfg(target_os = "macos")]
-use macos::{check_activation, configure_event_loop, prepare_windows, restore_editor_policy};
-
-#[cfg(target_os = "macos")]
-pub(crate) use macos::focus_window;
-
-#[cfg(not(target_os = "macos"))]
-use other::{check_activation, configure_event_loop, prepare_windows, restore_editor_policy};
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) use other::focus_window;
+use overlay::{Overlay, repaint_hidden_root};
 
 pub fn run(out: PathBuf) -> Result<(), String> {
     let capture = capture::grab().map_err(|error| error.to_string())?;
-    match select_crop(capture).map_err(|error| error.to_string())? {
-        CropOutcome::Edit(screenshot) => {
-            restore_editor_policy()?;
-            crate::open_editor(screenshot, out, true).map_err(|error| error.to_string())
+    let mut result = Ok(());
+    eframe::run_native(
+        "Scattershot",
+        options(true),
+        Box::new(|creation| {
+            configure_context(&creation.egui_ctx);
+            Ok(Box::new(OneShot {
+                initial_capture: Some(capture),
+                session: Session::new(out),
+                result: &mut result,
+            }))
+        }),
+    )
+    .map_err(|error| error.to_string())?;
+    result
+}
+
+pub(crate) fn options(activate_on_launch: bool) -> eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
+        viewport: overlay::viewport("Scattershot").with_inner_size([64.0, 64.0]),
+        ..Default::default()
+    };
+    platform::configure_event_loop(&mut options, activate_on_launch);
+    options
+}
+
+pub(crate) fn configure_context(ctx: &Context) {
+    crate::editor::install_fonts(ctx);
+    // Canvas zoom belongs to the editor; egui zoom would also change the crop's pixel mapping.
+    ctx.options_mut(|options| options.zoom_with_keyboard = false);
+}
+
+pub(crate) fn editor_viewport(title: &str) -> ViewportBuilder {
+    ViewportBuilder::default()
+        .with_title(title)
+        .with_inner_size([1280.0, 860.0])
+        .with_min_inner_size([640.0, 400.0])
+}
+
+struct OneShot<'a> {
+    initial_capture: Option<Capture>,
+    session: Session,
+    result: &'a mut Result<(), String>,
+}
+
+impl eframe::App for OneShot<'_> {
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        if let Some(capture) = self.initial_capture.take() {
+            *self.result = self
+                .session
+                .start(|| Ok(capture))
+                .map_err(|error| error.to_string());
         }
-        CropOutcome::Copy(screenshot) => copy(&screenshot),
-        CropOutcome::Cancel => Ok(()),
+        self.session.logic(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        if let Err(error) = self.session.ui(ui) {
+            *self.result = Err(error);
+        }
+        if self.session.overlay.is_none() && self.session.editors.is_empty() {
+            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+        }
     }
 }
 
-fn select_crop(capture: Capture) -> eframe::Result<CropOutcome> {
-    let mut options = eframe::NativeOptions {
-        viewport: display_viewport(&capture.displays[0], true),
-        ..Default::default()
-    };
-    configure_event_loop(&mut options);
-    let mut outcome = None;
-    eframe::run_native(
-        "Scattershot Capture",
-        options,
-        Box::new(|creation| {
-            prepare_windows();
-            creation
-                .egui_ctx
-                .options_mut(|options| options.zoom_with_keyboard = false);
-            Ok(Box::new(CaptureApp {
-                crop: Crop::new(capture),
-                outcome: &mut outcome,
-                opened: false,
-                checked_activation: false,
-            }))
-        }),
-    )?;
-    Ok(outcome.unwrap_or(CropOutcome::Cancel))
+pub(crate) struct Session {
+    overlay: Option<Overlay>,
+    editors: Vec<EditorWindow>,
+    save_root: PathBuf,
+    next_editor: u64,
+    regular_policy: bool,
+}
+
+impl Session {
+    pub(crate) fn new(save_root: PathBuf) -> Self {
+        Self {
+            overlay: None,
+            editors: Vec::new(),
+            save_root,
+            next_editor: 0,
+            regular_policy: false,
+        }
+    }
+
+    pub(crate) fn start(
+        &mut self,
+        grab: impl FnOnce() -> Result<Capture, CaptureError>,
+    ) -> Result<(), CaptureError> {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.raise();
+        } else {
+            self.overlay = Some(Overlay::new(grab()?));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn logic(&mut self, ctx: &Context) {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.open(ctx);
+        }
+    }
+
+    pub(crate) fn ui(&mut self, ui: &mut Ui) -> Result<(), String> {
+        let mut result = Ok(());
+        if let Some(overlay) = &mut self.overlay
+            && let Some(outcome) = overlay.ui(ui)
+        {
+            overlay.hide(ui.ctx());
+            result = self.finish(outcome);
+        }
+        if !self.editors.is_empty() {
+            result = result.and(self.update_policy(true));
+            let open_editors = self.editors.len();
+            self.editors.retain_mut(|editor| editor.show(ui.ctx()));
+            if self.editors.len() != open_editors {
+                repaint_hidden_root(ui.ctx());
+            }
+        }
+        if self.editors.is_empty() {
+            result = result.and(self.update_policy(false));
+        }
+        result
+    }
+
+    fn finish(&mut self, outcome: CropOutcome) -> Result<(), String> {
+        self.overlay = None;
+        match outcome {
+            CropOutcome::Edit(screenshot) => {
+                let id = ViewportId::from_hash_of(("scattershot-editor", self.next_editor));
+                self.next_editor += 1;
+                self.editors
+                    .push(EditorWindow::new(id, screenshot, self.save_root.clone()));
+                Ok(())
+            }
+            CropOutcome::Copy(screenshot) => copy(&screenshot),
+            CropOutcome::Cancel => Ok(()),
+        }
+    }
+
+    fn update_policy(&mut self, regular: bool) -> Result<(), String> {
+        if self.regular_policy != regular {
+            self.regular_policy = regular;
+            platform::set_regular_policy(regular)?;
+        }
+        Ok(())
+    }
+}
+
+struct EditorWindow {
+    id: ViewportId,
+    viewport: ViewportBuilder,
+    editor: Editor,
+}
+
+impl EditorWindow {
+    fn new(id: ViewportId, screenshot: Screenshot, save_root: PathBuf) -> Self {
+        let viewport = editor_viewport(&format!("Scattershot - {}", screenshot.name));
+        Self {
+            id,
+            viewport,
+            editor: Editor::new(screenshot, save_root),
+        }
+    }
+
+    fn show(&mut self, ctx: &Context) -> bool {
+        ctx.show_viewport_immediate(self.id, self.viewport.clone(), |ui, _| {
+            if ui.input(|input| input.viewport().close_requested()) {
+                return false;
+            }
+            self.editor.ui(ui);
+            true
+        })
+    }
 }
 
 fn copy(screenshot: &Screenshot) -> Result<(), String> {
@@ -75,86 +213,4 @@ fn copy(screenshot: &Screenshot) -> Result<(), String> {
         .and_then(|mut clipboard| clipboard.copy(&annotated, &prompt))
         .map_err(|error| format!("could not copy: {error}"))?;
     printed.map_err(|error| format!("could not print prompt: {error}"))
-}
-
-fn display_viewport(display: &DisplayCapture, root: bool) -> ViewportBuilder {
-    ViewportBuilder::default()
-        .with_position([display.origin.x, display.origin.y])
-        .with_inner_size([display.size.width, display.size.height])
-        .with_clamp_size_to_monitor_size(false)
-        .with_decorations(false)
-        .with_has_shadow(false)
-        .with_resizable(false)
-        .with_visible(root)
-        .with_active(root)
-}
-
-struct CaptureApp<'a> {
-    crop: Crop,
-    outcome: &'a mut Option<CropOutcome>,
-    opened: bool,
-    checked_activation: bool,
-}
-
-impl CaptureApp<'_> {
-    fn display(&mut self, ui: &mut Ui, index: usize) -> Option<CropOutcome> {
-        CentralPanel::default()
-            .frame(Frame::NONE)
-            .show(ui, |ui| self.crop.ui(ui, index));
-
-        self.crop.take_outcome().or_else(|| {
-            ui.input(|input| input.viewport().close_requested())
-                .then_some(CropOutcome::Cancel)
-        })
-    }
-
-    fn complete(&mut self, ui: &Ui, outcome: CropOutcome) {
-        *self.outcome = Some(outcome);
-        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
-    }
-}
-
-impl eframe::App for CaptureApp<'_> {
-    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
-        if self.outcome.is_some() {
-            return;
-        }
-        if self.opened && !self.checked_activation {
-            if focus_window(frame) {
-                check_activation();
-                self.checked_activation = true;
-            } else {
-                ui.ctx().request_repaint();
-            }
-        }
-
-        if let Some(outcome) = self.display(ui, 0) {
-            self.complete(ui, outcome);
-            return;
-        }
-
-        for index in 1..self.crop.displays().len() {
-            let viewport = display_viewport(&self.crop.displays()[index], false);
-            let outcome = ui.ctx().show_viewport_immediate(
-                ViewportId::from_hash_of(("scattershot-display", index)),
-                viewport,
-                |ui, _| {
-                    if !self.opened {
-                        prepare_windows();
-                        // The first paint should replace the live desktop, not a blank window.
-                        ui.ctx().send_viewport_cmd(ViewportCommand::Visible(true));
-                    }
-                    self.display(ui, index)
-                },
-            );
-            if let Some(outcome) = outcome {
-                self.complete(ui, outcome);
-                return;
-            }
-        }
-        if !self.opened {
-            self.opened = true;
-            ui.ctx().request_repaint();
-        }
-    }
 }

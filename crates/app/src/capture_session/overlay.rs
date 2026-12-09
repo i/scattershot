@@ -1,0 +1,150 @@
+use std::time::{Duration, Instant};
+
+use egui::{CentralPanel, Context, Frame, Ui, ViewportBuilder, ViewportCommand, ViewportId};
+
+use super::platform;
+use crate::capture::Capture;
+use crate::crop::{Crop, CropOutcome};
+
+pub(super) struct Overlay {
+    crop: Crop,
+    displays: Vec<DisplayWindow>,
+    activated: bool,
+    needs_focus: bool,
+    focus_deadline: Option<Instant>,
+}
+
+struct DisplayWindow {
+    id: ViewportId,
+    title: String,
+    viewport: ViewportBuilder,
+    painted: bool,
+}
+
+impl Overlay {
+    pub(super) fn new(capture: Capture) -> Self {
+        let crop = Crop::new(capture);
+        let displays = crop
+            .displays()
+            .iter()
+            .enumerate()
+            .map(|(index, display)| {
+                let title = format!("Scattershot Capture ({})", index + 1);
+                DisplayWindow {
+                    id: ViewportId::from_hash_of(("scattershot-display", index)),
+                    viewport: viewport(&title)
+                        .with_position([display.origin.x, display.origin.y])
+                        .with_inner_size([display.size.width, display.size.height])
+                        .with_clamp_size_to_monitor_size(false),
+                    title,
+                    painted: false,
+                }
+            })
+            .collect();
+        Self {
+            crop,
+            displays,
+            activated: false,
+            needs_focus: true,
+            focus_deadline: None,
+        }
+    }
+
+    pub(super) fn open(&mut self, ctx: &Context) {
+        if !self.activated {
+            // This process received the hotkey. Activate only after the screen has been frozen.
+            platform::activate();
+            self.activated = true;
+        }
+        if self.needs_focus {
+            // eframe otherwise only runs logic when the root has no visible children.
+            repaint_hidden_root(ctx);
+        }
+    }
+
+    pub(super) fn raise(&mut self) {
+        self.needs_focus = true;
+    }
+
+    pub(super) fn ui(&mut self, ui: &mut Ui) -> Option<CropOutcome> {
+        let first_paint = !self.displays[0].painted;
+        if !first_paint {
+            self.check_focus(ui.ctx());
+        }
+        for (index, display) in self.displays.iter_mut().enumerate().rev() {
+            let outcome =
+                ui.ctx()
+                    .show_viewport_immediate(display.id, display.viewport.clone(), |ui, _| {
+                        if !display.painted {
+                            platform::prepare_overlay(&display.title);
+                            // Show only after the first paint can replace the live desktop.
+                            ui.ctx().send_viewport_cmd(ViewportCommand::Visible(true));
+                            display.painted = true;
+                        }
+                        display_ui(&mut self.crop, ui, index)
+                    });
+            if outcome.is_some() {
+                return outcome;
+            }
+        }
+        if first_paint {
+            // Showing a secondary overlay can make it key. Focus display 0 after all are shown.
+            ui.ctx().request_repaint();
+        }
+        None
+    }
+
+    pub(super) fn hide(&self, ctx: &Context) {
+        for display in &self.displays {
+            ctx.send_viewport_cmd_to(display.id, ViewportCommand::Visible(false));
+        }
+        // The next pass must omit the overlays even if hiding them left no visible viewport.
+        repaint_hidden_root(ctx);
+    }
+
+    fn check_focus(&mut self, ctx: &Context) {
+        let primary = &self.displays[0].title;
+        if std::mem::take(&mut self.needs_focus) {
+            platform::focus_overlay(primary);
+            self.focus_deadline = Some(Instant::now() + Duration::from_millis(250));
+        }
+        if let Some(deadline) = self.focus_deadline {
+            if platform::overlay_is_key(primary) {
+                self.focus_deadline = None;
+            } else if Instant::now() < deadline {
+                // AppKit can report the new key window after returning to its event loop.
+                ctx.request_repaint_after(Duration::from_millis(16));
+            } else {
+                eprintln!(
+                    "scattershot: the capture overlay is visible but macOS did not give it keyboard focus"
+                );
+                self.focus_deadline = None;
+            }
+        }
+    }
+}
+
+pub(super) fn repaint_hidden_root(ctx: &Context) {
+    ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+    ctx.request_repaint();
+}
+
+pub(super) fn viewport(title: &str) -> ViewportBuilder {
+    ViewportBuilder::default()
+        .with_title(title)
+        .with_decorations(false)
+        .with_has_shadow(false)
+        .with_resizable(false)
+        .with_visible(false)
+        .with_active(false)
+}
+
+fn display_ui(crop: &mut Crop, ui: &mut Ui, index: usize) -> Option<CropOutcome> {
+    CentralPanel::default()
+        .frame(Frame::NONE)
+        .show(ui, |ui| crop.ui(ui, index));
+    crop.take_outcome().or_else(|| {
+        ui.input(|input| input.viewport().close_requested())
+            .then_some(CropOutcome::Cancel)
+    })
+}

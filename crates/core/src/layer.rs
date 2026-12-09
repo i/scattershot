@@ -57,8 +57,7 @@ impl LayerEdit {
 }
 
 /// The letter naming the `index`th change, in the prompt and on both halves
-/// of the before/after image: A to Z, then AA, AB and so on. Letters keep
-/// changes apart from notes, which are numbered.
+/// of the before/after image: A to Z, then AA, AB and so on.
 pub fn change_label(index: usize) -> String {
     let mut label = Vec::new();
     let mut remaining = index + 1;

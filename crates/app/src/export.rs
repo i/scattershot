@@ -67,7 +67,7 @@ fn new_save_directory(root: &Path, stamp: &str) -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use scattershot_core::{Color, NoteTarget, Point, Shape, Style};
+    use scattershot_core::{Color, Point, Shape, Style};
 
     use super::*;
 
@@ -107,9 +107,9 @@ mod tests {
                 color: Color::rgb(255, 0, 0),
                 size: 2.0,
             },
-            Shape::Note {
-                target: NoteTarget::Point(Point::new(10.0, 10.0)),
-                comment: "Misaligned".to_owned(),
+            Shape::Text {
+                origin: Point::new(10.0, 10.0),
+                text: "Misaligned".to_owned(),
             },
         );
 
@@ -124,6 +124,11 @@ mod tests {
 
         let annotated_path = saved.directory.join(ANNOTATED);
         assert!(saved.prompt.contains(&annotated_path.display().to_string()));
+        assert!(
+            saved
+                .prompt
+                .contains("Written on the image:\n- At (10, 10): Misaligned")
+        );
         assert_eq!(
             fs::read_to_string(saved.directory.join(PROMPT)).unwrap(),
             saved.prompt

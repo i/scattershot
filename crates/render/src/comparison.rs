@@ -29,7 +29,7 @@ pub fn output(document: &Document, rgba: &[u8]) -> Pixmap {
         ..Stroke::default()
     };
     for (index, (layer, edit)) in document.edits().enumerate() {
-        let chip = label(&change_label(index), 12.0, None, Color::WHITE, CHANGE_COLOR)
+        let chip = label(&change_label(index), 12.0, Color::WHITE, CHANGE_COLOR)
             .expect("change labels are nonblank and fit in a chip");
         mark(&mut before, layer.source, &chip, &dash);
         if !edit.removed {
@@ -94,11 +94,11 @@ fn compare(before: &Pixmap, after: &Pixmap) -> Pixmap {
 }
 
 fn panel(result: &mut Pixmap, image: &Pixmap, x: u32, y: u32, heading: &str) {
-    let mut block = text::layout(heading, 14.0, None);
+    let mut block = text::layout(heading, 14.0);
     let padding = 8.0f32.min(image.width() as f32 / 8.0);
     let available = image.width() as f32 - padding * 2.0;
     if block.size.width > available {
-        block = text::layout(heading, 14.0 * available / block.size.width, None);
+        block = text::layout(heading, 14.0 * available / block.size.width);
     }
     text::draw(
         &block,

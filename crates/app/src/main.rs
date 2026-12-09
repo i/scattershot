@@ -35,30 +35,22 @@ fn edit(image: &Path, out: PathBuf) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    report(open_editor(screenshot, out, false))
+    report(open_editor(screenshot, out))
 }
 
-fn open_editor(screenshot: Screenshot, out: PathBuf, focus_after_capture: bool) -> eframe::Result {
+fn open_editor(screenshot: Screenshot, out: PathBuf) -> eframe::Result {
     let title = format!("Scattershot - {}", screenshot.name);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(&title)
-            .with_inner_size([1280.0, 860.0])
-            .with_min_inner_size([640.0, 400.0]),
+        viewport: capture_session::editor_viewport(&title),
         ..Default::default()
     };
     eframe::run_native(
         &title,
         options,
         Box::new(move |creation| {
-            // The editor's own zoom lives on the canvas; egui's keyboard zoom
-            // would rescale the toolbar instead and takes Cmd+0 from "fit".
-            creation
-                .egui_ctx
-                .options_mut(|options| options.zoom_with_keyboard = false);
+            capture_session::configure_context(&creation.egui_ctx);
             Ok(Box::new(EditorApp {
                 editor: Editor::new(screenshot, out),
-                focus_after_capture,
             }))
         }),
     )
@@ -76,17 +68,10 @@ fn report<E: std::fmt::Display>(result: Result<(), E>) -> ExitCode {
 
 struct EditorApp {
     editor: Editor,
-    focus_after_capture: bool,
 }
 
 impl eframe::App for EditorApp {
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        if self.focus_after_capture {
-            self.focus_after_capture = !capture_session::focus_window(frame);
-            if self.focus_after_capture {
-                ui.ctx().request_repaint();
-            }
-        }
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.editor.ui(ui);
     }
 }

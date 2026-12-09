@@ -112,10 +112,7 @@ fn pasting_selected_layers_centers_the_group_and_is_one_undo_step() {
     assert_eq!(harness.state().selected_layers(), [LayerId(0), LayerId(1)]);
     harness.event(Event::Copy);
     harness.run();
-    assert_eq!(
-        harness.state().status,
-        "Copied 2 layers. Cmd+V pastes them."
-    );
+    assert_eq!(harness.state().status, "Copied 2 layers. ⌘V pastes them.");
 
     paste_at(&mut harness, 240.0, 115.0);
     let editor = harness.state();

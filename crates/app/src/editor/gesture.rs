@@ -1,9 +1,10 @@
 //! Pointer gestures on marks: what a drag grabs, and what it does to the mark
 //! as the pointer moves.
 
+use egui::Modifiers;
 use scattershot_core::{
-    Annotation, AnnotationId, Document, NoteTarget, Point, Rect, Shape, Size, Style,
-    distance_to_segment, text_origin,
+    Annotation, AnnotationId, Document, Point, Rect, Shape, Size, Style, distance_to_segment,
+    smooth_stroke, text_origin,
 };
 
 use super::layer_drag::LayerDrag;
@@ -19,7 +20,15 @@ pub(super) enum Gesture {
     Resize {
         id: AnnotationId,
         anchor: Point,
-        original: Option<Rect>,
+        original: Rect,
+    },
+    DrawShape {
+        id: AnnotationId,
+        anchor: Point,
+    },
+    DrawStroke {
+        id: AnnotationId,
+        spacing: f32,
     },
     ResizeText {
         id: AnnotationId,
@@ -46,12 +55,12 @@ impl ActiveGesture {
         &mut self,
         document: &mut Document,
         pointer: Point,
-        keep_aspect: bool,
+        modifiers: Modifiers,
         snap_threshold: Option<f32>,
     ) {
         match self {
-            Self::Mark { gesture, .. } => gesture.update(document, pointer, keep_aspect),
-            Self::Layer(drag) => drag.update(document, pointer, keep_aspect, snap_threshold),
+            Self::Mark { gesture, .. } => gesture.update(document, pointer, modifiers),
+            Self::Layer(drag) => drag.update(document, pointer, modifiers.shift, snap_threshold),
         }
     }
 }
@@ -74,6 +83,8 @@ impl Gesture {
         match self {
             Gesture::Move { id, .. }
             | Gesture::Resize { id, .. }
+            | Gesture::DrawShape { id, .. }
+            | Gesture::DrawStroke { id, .. }
             | Gesture::ResizeText { id, .. }
             | Gesture::ArrowEnd { id, .. } => id,
         }
@@ -102,14 +113,14 @@ impl Gesture {
                     Gesture::Resize {
                         id,
                         anchor,
-                        original: Some(rect),
+                        original: rect,
                     }
                 }
             }
         }
     }
 
-    pub fn update(&mut self, document: &mut Document, pointer: Point, keep_aspect: bool) {
+    pub fn update(&mut self, document: &mut Document, pointer: Point, modifiers: Modifiers) {
         let image = document.size();
         let annotation = document
             .get_mut(self.id())
@@ -128,22 +139,32 @@ impl Gesture {
             Gesture::Resize {
                 anchor, original, ..
             } => {
-                let resized = match original {
-                    Some(rect) if keep_aspect => aspect_rect(
+                let resized = if modifiers.shift {
+                    aspect_rect(
                         *anchor,
                         pointer,
-                        Size::new(rect.width(), rect.height()),
+                        Size::new(original.width(), original.height()),
                         image,
-                    ),
-                    _ => Rect::from_corners(*anchor, clamp_to_image(pointer, image)),
+                    )
+                } else {
+                    Rect::from_corners(*anchor, clamp_to_image(pointer, image))
                 };
-                match &mut annotation.shape {
-                    Shape::Box { rect }
-                    | Shape::Note {
-                        target: NoteTarget::Region(rect),
-                        ..
-                    } => *rect = resized,
-                    _ => {}
+                resize_shape(&mut annotation.shape, resized);
+            }
+            Gesture::DrawShape { anchor, .. } => {
+                let resized = drawn_rect(*anchor, pointer, image, modifiers);
+                resize_shape(&mut annotation.shape, resized);
+            }
+            Gesture::DrawStroke { spacing, .. } => {
+                let Shape::Stroke { points } = &mut annotation.shape else {
+                    unreachable!("a freehand gesture has a stroke");
+                };
+                let point = clamp_to_image(pointer, image);
+                if points
+                    .last()
+                    .is_some_and(|last| last.distance(point) >= *spacing)
+                {
+                    points.push(point);
                 }
             }
             Gesture::ResizeText { resize, .. } => resize.update(annotation, pointer, image),
@@ -157,6 +178,33 @@ impl Gesture {
                 }
             }
         }
+    }
+}
+
+fn resize_shape(shape: &mut Shape, bounds: Rect) {
+    match shape {
+        Shape::Rect { rect, .. } | Shape::Ellipse { rect, .. } => *rect = bounds,
+        _ => unreachable!("only rectangles and ellipses resize their bounds"),
+    }
+}
+
+fn drawn_rect(anchor: Point, pointer: Point, image: Size, modifiers: Modifiers) -> Rect {
+    if modifiers.alt {
+        let room_x = anchor.x.min(image.width - anchor.x);
+        let room_y = anchor.y.min(image.height - anchor.y);
+        let dx = (pointer.x - anchor.x).abs();
+        let dy = (pointer.y - anchor.y).abs();
+        let (dx, dy) = if modifiers.shift {
+            let radius = dx.max(dy).min(room_x).min(room_y);
+            (radius, radius)
+        } else {
+            (dx.min(room_x), dy.min(room_y))
+        };
+        Rect::from_corners(anchor.translate(-dx, -dy), anchor.translate(dx, dy))
+    } else if modifiers.shift {
+        aspect_rect(anchor, pointer, Size::new(1.0, 1.0), image)
+    } else {
+        Rect::from_corners(anchor, clamp_to_image(pointer, image))
     }
 }
 
@@ -313,62 +361,80 @@ pub(super) fn corner_handles(rect: Rect) -> impl Iterator<Item = (Handle, Point)
 
 /// Whether a freshly drawn mark is too small to have been meant: a click that
 /// wandered past the drag threshold rather than a deliberate drag.
-pub(super) fn is_accidental(annotation: &Annotation) -> bool {
+pub(super) fn is_accidental(annotation: &Annotation, minimum_stroke_extent: f32) -> bool {
     let minimum = annotation.style.size * 3.0;
     match &annotation.shape {
         Shape::Arrow { from, to } => from.distance(*to) < minimum,
-        _ => annotation_rect(annotation)
-            .is_some_and(|rect| rect.width() < minimum || rect.height() < minimum),
+        Shape::Rect { rect, .. } | Shape::Ellipse { rect, .. } => {
+            rect.width() < minimum || rect.height() < minimum
+        }
+        Shape::Stroke { points } => {
+            let bounds = Rect::enclosing(points).expect("the stroke starts with a point");
+            bounds.min().distance(bounds.max()) < minimum.max(minimum_stroke_extent)
+        }
+        Shape::Text { .. } => false,
     }
 }
 
-/// Whether `point` is on the mark, within `tolerance` image pixels of its
-/// visible parts. The inside of a box does not count, so marks drawn inside
-/// one stay reachable.
+/// Whether `point` is within `tolerance` image pixels of the visible mark.
 pub(super) fn hits(
     annotation: &Annotation,
-    sprites: &[PlacedSprite],
+    sprite: Option<PlacedSprite>,
     point: Point,
     tolerance: f32,
 ) -> bool {
     let reach = annotation.style.size / 2.0 + tolerance;
-    let on_sprite = sprites
-        .iter()
-        .any(|sprite| sprite.rect.expand(tolerance).contains(point));
     match &annotation.shape {
         Shape::Arrow { from, to } => distance_to_segment(point, *from, *to) <= reach,
-        _ => {
-            on_sprite
-                || annotation_rect(annotation)
-                    .is_some_and(|rect| rect.distance_to_outline(point) <= reach)
+        Shape::Rect { rect, filled } => {
+            (*filled && rect.contains(point))
+                || rect.distance_to_outline(point) <= if *filled { tolerance } else { reach }
+        }
+        Shape::Ellipse { rect, filled: true } => ellipse_contains(*rect, point, tolerance),
+        Shape::Ellipse {
+            rect,
+            filled: false,
+        } => ellipse_contains(*rect, point, reach) && !ellipse_contains(*rect, point, -reach),
+        Shape::Stroke { points } => {
+            let mut path = smooth_stroke(points);
+            let Some(mut last) = path.next() else {
+                return false;
+            };
+            path.any(|next| {
+                let distance = distance_to_segment(point, last, next);
+                last = next;
+                distance <= reach
+            })
+        }
+        Shape::Text { .. } => {
+            sprite.is_some_and(|sprite| sprite.rect.expand(tolerance).contains(point))
         }
     }
 }
 
-/// The area a mark covers on the image, for the selection outline.
-pub(super) fn bounds(annotation: &Annotation, sprites: &[PlacedSprite]) -> Rect {
-    if matches!(annotation.shape, Shape::Text { .. })
-        && let Some(sprite) = sprites.first()
-    {
-        return sprite.rect;
+fn ellipse_contains(rect: Rect, point: Point, outset: f32) -> bool {
+    let radius_x = rect.width() / 2.0 + outset;
+    let radius_y = rect.height() / 2.0 + outset;
+    if radius_x <= 0.0 || radius_y <= 0.0 {
+        return false;
     }
+    let x = (point.x - rect.min().x.midpoint(rect.max().x)) / radius_x;
+    let y = (point.y - rect.min().y.midpoint(rect.max().y)) / radius_y;
+    x * x + y * y <= 1.0
+}
 
-    let shape_bounds = shape_bounds(&annotation.shape);
-    sprites
-        .iter()
-        .fold(shape_bounds, |bounds, sprite| bounds.union(sprite.rect))
+/// The area a mark covers on the image, for the selection outline.
+pub(super) fn bounds(annotation: &Annotation, sprite: Option<PlacedSprite>) -> Rect {
+    sprite.map_or_else(|| shape_bounds(&annotation.shape), |sprite| sprite.rect)
 }
 
 /// Bounds of the image coordinates stored in the document, independent of the sprites.
 fn shape_bounds(shape: &Shape) -> Rect {
     match shape {
         Shape::Arrow { from, to } => Rect::from_corners(*from, *to),
-        Shape::Box { rect } => *rect,
+        Shape::Rect { rect, .. } | Shape::Ellipse { rect, .. } => *rect,
         Shape::Text { origin, .. } => Rect::from_corners(*origin, *origin),
-        Shape::Note { target, .. } => match *target {
-            NoteTarget::Point(point) => Rect::from_corners(point, point),
-            NoteTarget::Region(rect) => rect,
-        },
+        Shape::Stroke { points } => Rect::enclosing(points).expect("strokes start with a point"),
     }
 }
 
@@ -378,17 +444,7 @@ fn corner_rect(annotation: &Annotation) -> Option<Rect> {
             scattershot_render::text_label_size(text, &annotation.style)
                 .map(|size| Rect::from_origin_size(text_origin(*origin), size))
         }
-        _ => annotation_rect(annotation),
-    }
-}
-
-fn annotation_rect(annotation: &Annotation) -> Option<Rect> {
-    match &annotation.shape {
-        Shape::Box { rect }
-        | Shape::Note {
-            target: NoteTarget::Region(rect),
-            ..
-        } => Some(*rect),
+        Shape::Rect { rect, .. } | Shape::Ellipse { rect, .. } => Some(*rect),
         _ => None,
     }
 }

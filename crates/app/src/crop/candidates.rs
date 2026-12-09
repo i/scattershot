@@ -8,39 +8,6 @@ use scattershot_core::{Layer, Point, Rect, Size};
 
 use crate::capture::{Capture, DisplayCapture};
 
-#[derive(Clone, Copy)]
-pub(super) enum Candidate {
-    Display,
-    Window(usize),
-    Region(Rect),
-}
-
-impl Candidate {
-    pub(super) fn rect(self, display: &DisplayCapture, bounds: Rect) -> Rect {
-        match self {
-            Self::Display => bounds,
-            Self::Window(index) => display.windows[index].rect,
-            Self::Region(rect) => rect,
-        }
-    }
-
-    pub(super) fn label(self, display: &DisplayCapture, rect: Rect) -> String {
-        let size = format!("{}×{}", rect.width(), rect.height());
-        match self {
-            Self::Display => format!("Display · {size}"),
-            Self::Region(_) => format!("Region · {size}"),
-            Self::Window(index) => {
-                let window = &display.windows[index];
-                if window.title.is_empty() {
-                    format!("{} · {size}", window.app)
-                } else {
-                    format!("{} - {} · {size}", window.app, window.title)
-                }
-            }
-        }
-    }
-}
-
 pub(super) fn bounds(display: &DisplayCapture) -> Rect {
     Rect::from_origin_size(
         Point::default(),
@@ -87,13 +54,19 @@ impl Chain {
         }
     }
 
+    pub(super) fn same_window(self, other: Self) -> bool {
+        self.window == other.window
+    }
+
     pub(super) fn choose(
         self,
+        display: &DisplayCapture,
         layers: &[Layer],
         depth: &mut Option<usize>,
         step: isize,
-    ) -> Candidate {
-        let max_depth = usize::from(self.window.is_some()) + self.region_count;
+    ) -> Option<Rect> {
+        let window = self.window?;
+        let max_depth = 1 + self.region_count;
         let current = depth
             .unwrap_or(1)
             .min(max_depth)
@@ -102,15 +75,10 @@ impl Chain {
         if step != 0 || depth.is_some() {
             *depth = Some(current);
         }
-        match (current, self.window) {
-            (0, _) | (_, None) => Candidate::Display,
-            (1, Some(window)) => Candidate::Window(window),
-            _ => {
-                let rect = ancestors(layers, self.leaf)
-                    .nth(max_depth - current)
-                    .expect("depth is clamped to the candidate chain");
-                Candidate::Region(rect)
-            }
+        match current {
+            0 => Some(bounds(display)),
+            1 => Some(display.windows[window].rect),
+            _ => ancestors(layers, self.leaf).nth(max_depth - current),
         }
     }
 }

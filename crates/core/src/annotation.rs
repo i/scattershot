@@ -5,8 +5,7 @@ use crate::{Color, Point, Rect, Size};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AnnotationId(pub(crate) u64);
 
-/// Every dimension of a mark (text size, badge radius, arrowhead) derives from
-/// `size`, so one control scales a mark as a whole.
+/// `size` controls the stroke width and scales text and arrowheads with it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
     pub color: Color,
@@ -26,14 +25,6 @@ impl Style {
     pub fn text_px(&self) -> f32 {
         self.size * 6.0
     }
-
-    pub fn note_text_px(&self) -> f32 {
-        self.size * 4.5
-    }
-
-    pub fn badge_radius(&self) -> f32 {
-        self.size * 3.0
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,25 +33,22 @@ pub enum Shape {
         from: Point,
         to: Point,
     },
-    Box {
+    Rect {
         rect: Rect,
+        filled: bool,
+    },
+    Ellipse {
+        rect: Rect,
+        filled: bool,
     },
     /// Free text whose top-left corner sits at `origin`.
     Text {
         origin: Point,
         text: String,
     },
-    /// A numbered comment for the agent, pinned to a point or a region.
-    Note {
-        target: NoteTarget,
-        comment: String,
+    Stroke {
+        points: Vec<Point>,
     },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum NoteTarget {
-    Point(Point),
-    Region(Rect),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -77,12 +65,13 @@ impl Annotation {
                 *from = from.translate(dx, dy);
                 *to = to.translate(dx, dy);
             }
-            Shape::Box { rect } => *rect = rect.translate(dx, dy),
+            Shape::Rect { rect, .. } | Shape::Ellipse { rect, .. } => {
+                *rect = rect.translate(dx, dy);
+            }
             Shape::Text { origin, .. } => *origin = origin.translate(dx, dy),
-            Shape::Note { target, .. } => {
-                *target = match *target {
-                    NoteTarget::Point(point) => NoteTarget::Point(point.translate(dx, dy)),
-                    NoteTarget::Region(rect) => NoteTarget::Region(rect.translate(dx, dy)),
+            Shape::Stroke { points } => {
+                for point in points {
+                    *point = point.translate(dx, dy);
                 }
             }
         }

@@ -1,13 +1,11 @@
-use crate::{Document, LayerKind, NoteTarget, Point, Rect, Shape, change_label};
+use crate::{Document, LayerKind, Point, Rect, Shape, change_label};
 
-/// Notes, layer changes and marks rounded to screenshot pixels for the feedback prompt.
+/// Written feedback, layer changes and drawn marks in rounded screenshot pixels.
 #[derive(Debug, PartialEq)]
 pub struct Spec {
     pub image: ImageSpec,
-    pub notes: Vec<NoteSpec>,
+    pub text: Vec<TextSpec>,
     pub changes: Vec<ChangeSpec>,
-    /// Arrows, boxes and text: emphasis drawn on the image, with no comment of
-    /// their own.
     pub marks: Vec<MarkSpec>,
 }
 
@@ -18,16 +16,9 @@ pub struct ImageSpec {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct NoteSpec {
-    pub number: u32,
-    pub target: TargetSpec,
-    pub comment: String,
-}
-
-#[derive(Debug, PartialEq)]
-pub enum TargetSpec {
-    Point(PixelPoint),
-    Region(PixelRect),
+pub struct TextSpec {
+    pub origin: PixelPoint,
+    pub text: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -51,8 +42,9 @@ pub struct LayerSpec {
 #[derive(Debug, PartialEq)]
 pub enum MarkSpec {
     Arrow { from: PixelPoint, to: PixelPoint },
-    Box { region: PixelRect },
-    Text { origin: PixelPoint, text: String },
+    Rect { region: PixelRect, filled: bool },
+    Ellipse { region: PixelRect, filled: bool },
+    Stroke { region: PixelRect },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,30 +63,36 @@ pub struct PixelRect {
 
 impl Spec {
     pub fn new(document: &Document) -> Self {
-        let mut notes = Vec::new();
+        let mut text = Vec::new();
         let mut marks = Vec::new();
-        for (annotation, number) in document.numbered() {
-            match (&annotation.shape, number) {
-                (Shape::Note { target, comment }, Some(number)) => notes.push(NoteSpec {
-                    number,
-                    target: match *target {
-                        NoteTarget::Point(point) => TargetSpec::Point(point.into()),
-                        NoteTarget::Region(rect) => TargetSpec::Region(rect.into()),
-                    },
-                    comment: comment.trim().to_owned(),
-                }),
-                (Shape::Arrow { from, to }, _) => marks.push(MarkSpec::Arrow {
+        for annotation in document.annotations() {
+            match &annotation.shape {
+                Shape::Arrow { from, to } => marks.push(MarkSpec::Arrow {
                     from: (*from).into(),
                     to: (*to).into(),
                 }),
-                (Shape::Box { rect }, _) => marks.push(MarkSpec::Box {
+                Shape::Rect { rect, filled } => marks.push(MarkSpec::Rect {
                     region: (*rect).into(),
+                    filled: *filled,
                 }),
-                (Shape::Text { origin, text }, _) => marks.push(MarkSpec::Text {
+                Shape::Ellipse { rect, filled } => marks.push(MarkSpec::Ellipse {
+                    region: (*rect).into(),
+                    filled: *filled,
+                }),
+                Shape::Stroke { points } => {
+                    if let Some(rect) = Rect::enclosing(points) {
+                        marks.push(MarkSpec::Stroke {
+                            region: rect.into(),
+                        });
+                    }
+                }
+                Shape::Text {
+                    origin,
+                    text: words,
+                } => text.push(TextSpec {
                     origin: (*origin).into(),
-                    text: text.clone(),
+                    text: words.clone(),
                 }),
-                (Shape::Note { .. }, None) => unreachable!("Document::numbered numbers every note"),
             }
         }
 
@@ -130,7 +128,7 @@ impl Spec {
                 width: document.width(),
                 height: document.height(),
             },
-            notes,
+            text,
             changes,
             marks,
         }
@@ -171,7 +169,7 @@ mod tests {
     };
 
     #[test]
-    fn numbers_notes_and_rounds_coordinates_to_image_pixels() {
+    fn separates_text_from_drawn_marks_and_rounds_coordinates_to_pixels() {
         let mut document = Document::new(800, 600);
         document.add(
             STYLE,
@@ -182,25 +180,9 @@ mod tests {
         );
         document.add(
             STYLE,
-            Shape::Note {
-                target: NoteTarget::Region(Rect::from_corners(
-                    Point::new(120.0, 48.0),
-                    Point::new(20.0, 8.0),
-                )),
-                comment: " Truncated label \n".to_owned(),
-            },
-        );
-        document.add(
-            STYLE,
-            Shape::Note {
-                target: NoteTarget::Point(Point::new(5.0, 6.0)),
-                comment: "Gap too wide".to_owned(),
-            },
-        );
-        document.add(
-            STYLE,
-            Shape::Box {
+            Shape::Rect {
                 rect: Rect::from_corners(Point::new(1.0, 2.0), Point::new(4.0, 6.0)),
+                filled: false,
             },
         );
         document.add(
@@ -220,40 +202,24 @@ mod tests {
                     width: 800,
                     height: 600,
                 },
-                notes: vec![
-                    NoteSpec {
-                        number: 1,
-                        target: TargetSpec::Region(PixelRect {
-                            x: 20,
-                            y: 8,
-                            width: 100,
-                            height: 40,
-                        }),
-                        comment: "Truncated label".to_owned(),
-                    },
-                    NoteSpec {
-                        number: 2,
-                        target: TargetSpec::Point(PixelPoint { x: 5, y: 6 }),
-                        comment: "Gap too wide".to_owned(),
-                    },
-                ],
+                text: vec![TextSpec {
+                    origin: PixelPoint { x: 7, y: 8 },
+                    text: "  Move down".to_owned(),
+                }],
                 changes: vec![],
                 marks: vec![
                     MarkSpec::Arrow {
                         from: PixelPoint { x: 10, y: 21 },
                         to: PixelPoint { x: 30, y: 40 },
                     },
-                    MarkSpec::Box {
+                    MarkSpec::Rect {
                         region: PixelRect {
                             x: 1,
                             y: 2,
                             width: 3,
                             height: 4,
                         },
-                    },
-                    MarkSpec::Text {
-                        origin: PixelPoint { x: 7, y: 8 },
-                        text: "  Move down".to_owned(),
+                        filled: false,
                     },
                 ],
             }

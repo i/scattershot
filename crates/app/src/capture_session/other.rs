@@ -1,13 +1,19 @@
-pub(super) fn configure_event_loop(_options: &mut eframe::NativeOptions) {}
+pub(super) fn configure_event_loop(
+    _options: &mut eframe::NativeOptions,
+    _activate_on_launch: bool,
+) {
+}
 
-pub(super) fn prepare_windows() {}
+pub(super) fn prepare_overlay(_title: &str) {}
 
-pub(crate) fn focus_window(_frame: &eframe::Frame) -> bool {
+pub(super) fn activate() {}
+
+pub(super) fn focus_overlay(_title: &str) {}
+
+pub(super) fn overlay_is_key(_title: &str) -> bool {
     true
 }
 
-pub(super) fn check_activation() {}
-
-pub(super) fn restore_editor_policy() -> Result<(), String> {
+pub(super) fn set_regular_policy(_regular: bool) -> Result<(), String> {
     Ok(())
 }

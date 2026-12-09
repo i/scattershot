@@ -1,90 +1,108 @@
+use std::sync::LazyLock;
+
 use egui::{
-    Button, Color32, KeyboardShortcut, Modifiers, Response, Role, Sense, Stroke, StrokeKind, Ui,
-    WidgetInfo, vec2,
+    Align2, Color32, Context, FontId, Frame, Id, KeyboardShortcut, Margin, Popup,
+    PopupCloseBehavior, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
+    vec2,
 };
+use egui_phosphor::regular as icon;
 use scattershot_core::Color;
 
 use super::Editor;
-use super::canvas::{SELECTION_COLOR, color32};
+use super::canvas::color32;
 use super::shortcuts::{COPY_AND_FINISH, REDO, SAVE, UNDO};
-use super::tool::Tool;
+use super::theme::{ACCENT, CORNER_RADIUS, icon_font, semibold};
+use super::tool::{ShapeKind, Tool};
 
-pub(super) const PALETTE: [(&str, Color); 8] = [
-    ("Red", Color::rgb(255, 59, 48)),
-    ("Orange", Color::rgb(255, 149, 0)),
-    ("Yellow", Color::rgb(255, 204, 0)),
-    ("Green", Color::rgb(52, 199, 89)),
-    ("Blue", Color::rgb(0, 122, 255)),
-    ("Purple", Color::rgb(175, 82, 222)),
-    ("Black", Color::BLACK),
-    ("White", Color::WHITE),
-];
+const CHROME: Color32 = Color32::from_rgb(244, 244, 247);
+
+const DIVIDER: Color32 = Color32::from_gray(214);
+
+const SELECTED: Color32 = Color32::from_rgb(217, 233, 254);
+
+const INK: Color32 = Color32::from_rgb(42, 47, 56);
+
+const MUTED: Color32 = Color32::from_gray(103);
+
+const BUTTON_HEIGHT: f32 = 32.0;
+
+const ACTION_WIDTH: f32 = 25.0;
+
+const COPY_WIDTH: f32 = 72.0;
+
+const RECENT_COLOR_LIMIT: usize = 5;
+
+const SWATCH_BORDER: Stroke = Stroke {
+    width: 1.0,
+    color: Color32::from_black_alpha(42),
+};
+
+static COLOR_PICKER_ID: LazyLock<Id> = LazyLock::new(|| Id::unique("editor_color_picker"));
 
 /// Stroke widths on offer, as multiples of the screenshot's default.
-const SIZES: [(&str, f32); 3] = [("S", 0.6), ("M", 1.0), ("L", 1.6)];
+const SIZES: [(&str, f32, f32); 3] = [("S", 0.6, 2.0), ("M", 1.0, 3.0), ("L", 1.6, 4.0)];
+
+pub(super) fn frame() -> Frame {
+    Frame::new()
+        .fill(CHROME)
+        .stroke(Stroke::new(1.0, DIVIDER))
+        .inner_margin(Margin::symmetric(8, 5))
+}
+
+pub(super) fn color_picker_open(ctx: &Context) -> bool {
+    Popup::is_id_open(ctx, *COLOR_PICKER_ID)
+}
 
 pub(super) fn show(editor: &mut Editor, ui: &mut Ui) {
+    ui.spacing_mut().item_spacing.x = 1.0;
+    ui.spacing_mut().interact_size.y = BUTTON_HEIGHT;
     ui.horizontal_wrapped(|ui| {
         for tool in Tool::ALL {
-            let shortcut = ui
-                .ctx()
-                .format_shortcut(&KeyboardShortcut::new(Modifiers::NONE, tool.key()));
-            if ui
-                .selectable_label(editor.tool == tool, tool.label())
-                .on_hover_text(shortcut)
-                .clicked()
-            {
+            if tool_button(ui, tool, editor.tool == tool).clicked() {
                 editor.set_tool(tool);
             }
         }
-
-        ui.separator();
-        for (name, color) in PALETTE {
-            if swatch(ui, name, color, editor.style.color == color).clicked() {
-                editor.set_color(color);
-            }
+        if matches!(editor.tool, Tool::Outline | Tool::Filled) {
+            shape_toggle(ui, &mut editor.shape_kind);
         }
-
-        ui.separator();
-        for (label, factor) in SIZES {
+        divider(ui);
+        colors(editor, ui);
+        divider(ui);
+        for (label, factor, radius) in SIZES {
             let size = size_for(editor.default_size, factor);
-            if ui
-                .selectable_label(editor.style.size == size, label)
-                .clicked()
-            {
+            let response = button(
+                ui,
+                14.0,
+                Role::Button,
+                label,
+                Some(editor.style.size == size),
+            );
+            ui.painter()
+                .circle_filled(response.rect.center(), radius, INK);
+            if response.clicked() {
                 editor.set_size(size);
             }
         }
-
-        ui.separator();
-        if ui
-            .add_enabled(editor.history.can_undo(), Button::new("Undo"))
-            .on_hover_text(ui.ctx().format_shortcut(&UNDO))
-            .clicked()
-        {
+        divider(ui);
+        let undo = ui.add_enabled_ui(editor.history.can_undo(), |ui| {
+            action(ui, "Undo", icon::ARROW_COUNTER_CLOCKWISE, UNDO)
+        });
+        if undo.inner.clicked() {
             editor.undo();
         }
-        if ui
-            .add_enabled(editor.history.can_redo(), Button::new("Redo"))
-            .on_hover_text(ui.ctx().format_shortcut(&REDO))
-            .clicked()
-        {
+        let redo = ui.add_enabled_ui(editor.history.can_redo(), |ui| {
+            action(ui, "Redo", icon::ARROW_CLOCKWISE, REDO)
+        });
+        if redo.inner.clicked() {
             editor.redo();
         }
 
-        ui.separator();
-        if ui
-            .button("Save")
-            .on_hover_text(ui.ctx().format_shortcut(&SAVE))
-            .clicked()
-        {
+        let actions_width = ACTION_WIDTH + ui.spacing().item_spacing.x + COPY_WIDTH;
+        ui.add_space((ui.available_size_before_wrap().x - actions_width).max(0.0));
+        if action(ui, "Save", icon::FLOPPY_DISK, SAVE).clicked() {
             editor.save();
         }
-        if ui
-            .button("Copy")
-            .on_hover_text(ui.ctx().format_shortcut(&COPY_AND_FINISH))
-            .clicked()
-        {
+        if copy_button(ui).clicked() {
             editor.copy();
         }
     });
@@ -94,24 +112,227 @@ pub(super) fn size_for(default_size: f32, factor: f32) -> f32 {
     (default_size * factor).round().max(1.0)
 }
 
-fn swatch(ui: &mut Ui, name: &str, color: Color, selected: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, selected, name));
-    let painter = ui.painter();
-    painter.rect_filled(rect.shrink(3.0), 3.0, color32(color));
-    painter.rect_stroke(
-        rect.shrink(3.0),
-        3.0,
-        Stroke::new(1.0, Color32::from_gray(110)),
-        StrokeKind::Outside,
-    );
-    if selected {
-        painter.rect_stroke(
+fn button(ui: &mut Ui, width: f32, role: Role, label: &str, selected: Option<bool>) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, BUTTON_HEIGHT), Sense::click());
+    response.widget_info(|| match selected {
+        Some(selected) => WidgetInfo::selected(role, ui.is_enabled(), selected, label),
+        None => WidgetInfo::labeled(role, ui.is_enabled(), label),
+    });
+    let fill = if selected == Some(true) {
+        SELECTED
+    } else if response.is_pointer_button_down_on() {
+        Color32::from_gray(221)
+    } else if response.hovered() {
+        Color32::from_gray(232)
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, CORNER_RADIUS, fill);
+    if response.has_focus() {
+        ui.painter().rect_stroke(
             rect,
-            4.0,
-            Stroke::new(2.0, SELECTION_COLOR),
+            CORNER_RADIUS,
+            Stroke::new(1.0, ACCENT),
             StrokeKind::Inside,
         );
     }
-    response.on_hover_text(name)
+    response
+}
+
+fn tool_button(ui: &mut Ui, tool: Tool, selected: bool) -> Response {
+    let response = button(ui, 32.0, Role::Button, tool.label(), Some(selected));
+    let center = response.rect.center() - vec2(1.0, 1.5);
+    let (glyph, second) = match tool {
+        Tool::Select => (icon::SELECTION, None),
+        Tool::Text => (icon::TEXT_T, None),
+        Tool::Arrow => (icon::ARROW_UP_RIGHT, None),
+        Tool::Outline | Tool::Filled => (icon::SQUARE, Some(icon::CIRCLE)),
+        Tool::Draw => (icon::PENCIL_SIMPLE, None),
+        Tool::Layers => (icon::STACK, None),
+    };
+    if let Some(second) = second {
+        let font = icon_font(13.0, tool == Tool::Filled);
+        paint_icon(ui, center - vec2(5.0, 2.5), glyph, font.clone());
+        paint_icon(ui, center + vec2(5.0, 2.5), second, font);
+    } else {
+        paint_icon(ui, center, glyph, icon_font(20.0, false));
+    }
+    let key = tool.key().name();
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_keyboard_shortcut(key);
+    });
+    ui.painter().text(
+        response.rect.right_bottom() - vec2(2.0, 1.0),
+        Align2::RIGHT_BOTTOM,
+        key,
+        FontId::proportional(9.0),
+        MUTED,
+    );
+    response.on_hover_ui(|ui| {
+        ui.label(format!("{}  {key}", tool.label()));
+    })
+}
+
+fn shape_toggle(ui: &mut Ui, kind: &mut ShapeKind) {
+    let backdrop = ui.painter().add(egui::Shape::Noop);
+    let mut bounds = Rect::NOTHING;
+    for (label, glyph, value) in [
+        ("Square", icon::SQUARE, ShapeKind::Rect),
+        ("Circle", icon::CIRCLE, ShapeKind::Ellipse),
+    ] {
+        let response = button(ui, 22.0, Role::RadioButton, label, Some(*kind == value));
+        bounds = bounds.union(response.rect);
+        paint_icon(ui, response.rect.center(), glyph, icon_font(15.0, false));
+        if response.on_hover_text(label).clicked() {
+            *kind = value;
+        }
+    }
+    ui.painter().set(
+        backdrop,
+        egui::Shape::rect_filled(bounds, CORNER_RADIUS, Color32::from_gray(234)),
+    );
+}
+
+fn divider(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(3.0, BUTTON_HEIGHT), Sense::hover());
+    let center = rect.center();
+    ui.painter().vline(
+        center.x,
+        center.y - 9.0..=center.y + 9.0,
+        Stroke::new(1.0, DIVIDER),
+    );
+}
+
+fn colors(editor: &mut Editor, ui: &mut Ui) {
+    let well = button(ui, 30.0, Role::Button, "Color picker", None);
+    let pending_id = COLOR_PICKER_ID.with("pending color");
+    let pending = ui.data(|data| data.get_temp::<Color32>(pending_id));
+    let mut color = pending.unwrap_or_else(|| color32(editor.style.color));
+    swatch(
+        ui,
+        Rect::from_center_size(well.rect.center(), vec2(22.0, 20.0)),
+        color,
+    );
+    let mut changed = false;
+    Popup::menu(&well)
+        .id(*COLOR_PICKER_ID)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.spacing_mut().slider_width = 260.0;
+            changed = egui::color_picker::color_picker_color32(
+                ui,
+                &mut color,
+                egui::color_picker::Alpha::Opaque,
+            );
+        });
+    well.on_hover_text("Color picker");
+    if changed || pending.is_some() {
+        // A picker drag is one color choice, not an undo entry for every sampled color.
+        if ui.input(|input| input.pointer.primary_down()) {
+            ui.data_mut(|data| data.insert_temp(pending_id, color));
+        } else {
+            ui.data_mut(|data| data.remove::<Color32>(pending_id));
+            let chosen = Color::rgb(color.r(), color.g(), color.b());
+            if chosen != editor.style.color {
+                apply_color(editor, chosen);
+            }
+        }
+    }
+
+    let mut clicked = None;
+    for &color in &editor.recent_colors {
+        let label = format!(
+            "Recent color #{:02X}{:02X}{:02X}",
+            color.r, color.g, color.b
+        );
+        let response = recent_swatch(ui, &label, color32(color), color == editor.style.color);
+        if response.on_hover_text(label).clicked() {
+            clicked = Some(color);
+        }
+    }
+    if let Some(color) = clicked {
+        apply_color(editor, color);
+    }
+}
+
+fn recent_swatch(ui: &mut Ui, label: &str, color: Color32, selected: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(17.0, BUTTON_HEIGHT), Sense::click());
+    response
+        .widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), selected, label));
+    let center = rect.center();
+    ui.painter().circle(center, 6.5, color, SWATCH_BORDER);
+    let ring = if response.has_focus() {
+        Some(Stroke::new(2.0, ACCENT))
+    } else if selected {
+        Some(Stroke::new(1.0, ACCENT))
+    } else if response.hovered() {
+        Some(Stroke::new(1.0, MUTED))
+    } else {
+        None
+    };
+    if let Some(ring) = ring {
+        ui.painter().circle_stroke(center, 8.5, ring);
+    }
+    response
+}
+
+fn swatch(ui: &Ui, rect: Rect, color: Color32) {
+    ui.painter()
+        .rect(rect, 4.0, color, SWATCH_BORDER, StrokeKind::Inside);
+}
+
+fn apply_color(editor: &mut Editor, color: Color) {
+    editor.set_color(color);
+    editor.recent_colors.retain(|&recent| recent != color);
+    if editor.recent_colors.len() == RECENT_COLOR_LIMIT {
+        editor.recent_colors.pop();
+    }
+    editor.recent_colors.insert(0, color);
+}
+
+fn action(ui: &mut Ui, label: &str, glyph: &str, shortcut: KeyboardShortcut) -> Response {
+    let response = button(ui, ACTION_WIDTH, Role::Button, label, None);
+    paint_icon(ui, response.rect.center(), glyph, icon_font(17.0, false));
+    response.on_hover_ui(|ui| {
+        ui.label(format!("{label}  {}", ui.ctx().format_shortcut(&shortcut)));
+    })
+}
+
+fn copy_button(ui: &mut Ui) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(COPY_WIDTH, BUTTON_HEIGHT), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Copy"));
+    let fill = if response.is_pointer_button_down_on() {
+        Color32::from_rgb(0, 91, 193)
+    } else if response.hovered() {
+        Color32::from_rgb(0, 110, 226)
+    } else {
+        ACCENT
+    };
+    ui.painter().rect_filled(rect, CORNER_RADIUS, fill);
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.shrink(2.0),
+            4.0,
+            Stroke::new(1.0, Color32::WHITE),
+            StrokeKind::Inside,
+        );
+    }
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "Copy ⌘↵",
+        FontId::new(12.0, semibold()),
+        Color32::WHITE,
+    );
+    response.on_hover_ui(|ui| {
+        ui.label(format!(
+            "Copy  {}",
+            ui.ctx().format_shortcut(&COPY_AND_FINISH)
+        ));
+    })
+}
+
+fn paint_icon(ui: &Ui, at: Pos2, glyph: &str, font: FontId) {
+    ui.painter()
+        .text(at, Align2::CENTER_CENTER, glyph, font, INK);
 }

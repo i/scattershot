@@ -2,7 +2,7 @@
 //! the same geometry as the exporter; the text parts are its own sprites.
 
 use egui::{Color32, Context, Painter, Rect, Shape as EguiShape, Stroke, StrokeKind};
-use scattershot_core::{Annotation, Color, NoteTarget, Point, Shape, arrow_geometry};
+use scattershot_core::{Annotation, Color, Point, Shape, arrow_geometry, smooth_stroke};
 
 use super::gesture::{self, ActiveGesture};
 use super::guides::GuideLines;
@@ -28,7 +28,6 @@ impl Editor {
         hover: Option<Point>,
     ) {
         let view = self.viewport.view();
-        let image = self.document.size();
         painter.rect_filled(rect, 0.0, CANVAS_BACKGROUND);
         let resizing = match &self.gesture {
             Some(ActiveGesture::Layer(drag)) => drag.resize_original(),
@@ -44,16 +43,15 @@ impl Editor {
         );
 
         let mut selection = None;
-        for (annotation, number) in self.document.numbered() {
-            let sprites = self.sprites.place(ctx, annotation, number, image);
-            paint_annotation(painter, &view, annotation, &sprites);
+        for annotation in self.document.annotations() {
+            let sprite = self.sprites.place(ctx, annotation);
+            paint_annotation(painter, &view, annotation, sprite);
             if self.selection == Some(Selection::Mark(annotation.id)) {
-                let bounds = view.rect_to_screen(gesture::bounds(annotation, &sprites));
-                let handles = match (&annotation.shape, sprites.first()) {
-                    (Shape::Text { .. }, Some(sprite)) => {
-                        gesture::corner_handles(sprite.rect).collect()
-                    }
-                    _ => gesture::handles(annotation),
+                let bounds = view.rect_to_screen(gesture::bounds(annotation, sprite));
+                let handles = if let Some(sprite) = sprite {
+                    gesture::corner_handles(sprite.rect).collect()
+                } else {
+                    gesture::handles(annotation)
                 };
                 selection = Some((bounds, handles));
             }
@@ -137,10 +135,14 @@ fn paint_annotation(
     painter: &Painter,
     view: &View,
     annotation: &Annotation,
-    sprites: &[PlacedSprite],
+    sprite: Option<PlacedSprite>,
 ) {
     let style = &annotation.style;
-    let color = color32(style.color);
+    let color = match annotation.shape {
+        Shape::Rect { .. } | Shape::Ellipse { .. } => style.color.with_alpha(255),
+        _ => style.color,
+    };
+    let color = color32(color);
     let stroke = Stroke::new(view.length_to_screen(style.size), color);
     match &annotation.shape {
         Shape::Arrow { from, to } => {
@@ -160,19 +162,39 @@ fn paint_annotation(
                 Stroke::NONE,
             ));
         }
-        Shape::Box { rect } => {
-            painter.rect_stroke(view.rect_to_screen(*rect), 0.0, stroke, StrokeKind::Middle);
+        Shape::Rect { rect, filled } => {
+            let bounds = view.rect_to_screen(*rect);
+            if *filled {
+                painter.rect_filled(bounds, 0.0, color);
+            } else {
+                painter.rect_stroke(bounds, 0.0, stroke, StrokeKind::Middle);
+            }
         }
-        Shape::Note {
-            target: NoteTarget::Region(rect),
-            ..
-        } => {
-            painter.rect_stroke(view.rect_to_screen(*rect), 0.0, stroke, StrokeKind::Middle);
+        Shape::Ellipse { rect, filled } => {
+            let bounds = view.rect_to_screen(*rect);
+            let radius = bounds.size() / 2.0;
+            painter.add(if *filled {
+                EguiShape::ellipse_filled(bounds.center(), radius, color)
+            } else {
+                EguiShape::ellipse_stroke(bounds.center(), radius, stroke)
+            });
         }
-        Shape::Note { .. } | Shape::Text { .. } => {}
+        Shape::Stroke { points } => {
+            if let [first, .., last] = points.as_slice() {
+                painter.add(EguiShape::line(
+                    smooth_stroke(points)
+                        .map(|point| view.to_screen(point))
+                        .collect(),
+                    stroke,
+                ));
+                painter.circle_filled(view.to_screen(*first), stroke.width / 2.0, color);
+                painter.circle_filled(view.to_screen(*last), stroke.width / 2.0, color);
+            }
+        }
+        Shape::Text { .. } => {}
     }
 
-    for sprite in sprites {
+    if let Some(sprite) = sprite {
         painter.image(
             sprite.texture,
             view.rect_to_screen(sprite.rect),

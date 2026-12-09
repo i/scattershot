@@ -2,7 +2,7 @@ use egui::{
     Area, Context, Event, Frame, Id, Key, KeyboardShortcut, Modifiers, Order, Pos2, Rect, TextEdit,
     Ui, vec2,
 };
-use scattershot_core::{AnnotationId, Document, LayerId, LayerKind, Shape};
+use scattershot_core::{AnnotationId, Document, LayerId, LayerKind, Point, Shape};
 
 use super::{Editor, Selection, gesture, layers};
 
@@ -12,7 +12,7 @@ pub(super) enum EntryTarget {
     Layer(LayerId),
 }
 
-/// Typing into a text mark, a note's comment, or a detected text layer.
+/// Typing into a text mark or retyping a detected text layer.
 pub(super) struct TextEntry {
     target: EntryTarget,
     pub buffer: String,
@@ -92,23 +92,27 @@ impl TextEntry {
 }
 
 impl Editor {
-    pub(super) fn add_with_entry(&mut self, shape: Shape) {
+    pub(super) fn add_text(&mut self, origin: Point) {
         self.history.record(&self.document);
-        let id = self.document.add(self.style, shape);
+        let id = self.document.add(
+            self.style,
+            Shape::Text {
+                origin,
+                text: String::new(),
+            },
+        );
         self.selection = Some(Selection::Mark(id));
         self.text_entry = Some(TextEntry::new(EntryTarget::Mark(id), String::new()));
     }
 
     pub(super) fn edit_text(&mut self, id: AnnotationId) {
         let annotation = self.document.get(id).expect("the selected mark exists");
-        let buffer = match &annotation.shape {
-            Shape::Text { text, .. } => text.clone(),
-            Shape::Note { comment, .. } => comment.clone(),
-            Shape::Arrow { .. } | Shape::Box { .. } => return,
+        let Shape::Text { text, .. } = &annotation.shape else {
+            return;
         };
         self.history.record(&self.document);
         self.selection = Some(Selection::Mark(id));
-        self.text_entry = Some(TextEntry::new(EntryTarget::Mark(id), buffer));
+        self.text_entry = Some(TextEntry::new(EntryTarget::Mark(id), text.clone()));
     }
 
     pub(super) fn show_text_entry(&mut self, ui: &Ui) {
@@ -116,15 +120,7 @@ impl Editor {
             return;
         };
         let (bounds, hint) = match target {
-            EntryTarget::Mark(id) => {
-                let bounds = self.screen_bounds(ui.ctx(), id);
-                let annotation = self.document.get(id).expect("the mark being edited exists");
-                let hint = match annotation.shape {
-                    Shape::Note { .. } => "Comment for the agent",
-                    _ => "Text",
-                };
-                (bounds, hint)
-            }
+            EntryTarget::Mark(id) => (self.screen_bounds(ui.ctx(), id), "Text"),
             EntryTarget::Layer(id) => {
                 let layer = self.document.layer(id).expect("the text layer exists");
                 let bounds =
@@ -158,11 +154,7 @@ impl Editor {
         match entry.target {
             EntryTarget::Mark(id) => {
                 apply_mark_text(&mut self.document, id, &entry.buffer);
-                let blank_text = matches!(
-                    self.document.get(id).map(|annotation| &annotation.shape),
-                    Some(Shape::Text { text, .. }) if text.trim().is_empty()
-                );
-                if blank_text {
+                if entry.buffer.trim().is_empty() {
                     self.document.remove(id);
                     self.selection = None;
                 }
@@ -182,25 +174,16 @@ impl Editor {
 
     fn screen_bounds(&mut self, ctx: &Context, id: AnnotationId) -> Rect {
         let view = self.viewport.view();
-        let image = self.document.size();
-        let (annotation, number) = self
-            .document
-            .numbered()
-            .find(|(annotation, _)| annotation.id == id)
-            .expect("the mark being edited exists");
-        let sprites = self.sprites.place(ctx, annotation, number, image);
-        view.rect_to_screen(gesture::bounds(annotation, &sprites))
+        let annotation = self.document.get(id).expect("the mark being edited exists");
+        let sprite = self.sprites.place(ctx, annotation);
+        view.rect_to_screen(gesture::bounds(annotation, sprite))
     }
 }
 
 fn apply_mark_text(document: &mut Document, id: AnnotationId, buffer: &str) {
     let annotation = document.get_mut(id).expect("the mark being edited exists");
-    let (Shape::Text { text: current, .. }
-    | Shape::Note {
-        comment: current, ..
-    }) = &mut annotation.shape
-    else {
-        unreachable!("only text and notes take an entry");
+    let Shape::Text { text: current, .. } = &mut annotation.shape else {
+        unreachable!("only text marks take an entry");
     };
     if *current != buffer {
         buffer.clone_into(current);

@@ -104,22 +104,6 @@ impl Document {
             && self.edits == snapshot.edits
     }
 
-    /// Each annotation with its note number. Notes are numbered from 1 in
-    /// drawing order, so deleting one renumbers those after it.
-    pub fn numbered(&self) -> impl Iterator<Item = (&Annotation, Option<u32>)> {
-        let mut notes_seen = 0;
-        self.annotations.iter().map(move |annotation| {
-            let number = match annotation.shape {
-                Shape::Note { .. } => {
-                    notes_seen += 1;
-                    Some(notes_seen)
-                }
-                _ => None,
-            };
-            (annotation, number)
-        })
-    }
-
     /// Detection finishes after the editor opens, so the layers arrive once,
     /// some time after the document is made.
     ///
@@ -249,43 +233,29 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Color, LayerKind, NoteTarget, Point, Rect};
+    use crate::{Color, LayerKind, Point, Rect};
 
-    fn note(document: &mut Document) -> AnnotationId {
+    fn add_mark(document: &mut Document) -> AnnotationId {
         document.add(
             Style {
                 color: Color::BLACK,
                 size: 2.0,
             },
-            Shape::Note {
-                target: NoteTarget::Point(Point::new(1.0, 1.0)),
-                comment: String::new(),
+            Shape::Arrow {
+                from: Point::new(1.0, 1.0),
+                to: Point::new(8.0, 1.0),
             },
         )
-    }
-
-    #[test]
-    fn deleting_a_note_renumbers_the_later_ones() {
-        let mut document = Document::new(10, 10);
-        let first = note(&mut document);
-        let second = note(&mut document);
-        document.remove(first);
-
-        let numbers: Vec<_> = document
-            .numbered()
-            .map(|(annotation, number)| (annotation.id, number))
-            .collect();
-        assert_eq!(numbers, vec![(second, Some(1))]);
     }
 
     #[test]
     fn ids_are_not_reused_after_undoing_an_add() {
         let mut document = Document::new(10, 10);
         let before = document.snapshot();
-        let undone = note(&mut document);
+        let undone = add_mark(&mut document);
         document.restore(before);
 
-        assert_ne!(note(&mut document), undone);
+        assert_ne!(add_mark(&mut document), undone);
     }
 
     fn layer(id: u32, parent: Option<u32>, min: f32, max: f32) -> Layer {

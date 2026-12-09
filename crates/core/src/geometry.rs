@@ -50,6 +50,17 @@ impl Rect {
         }
     }
 
+    pub fn enclosing(points: &[Point]) -> Option<Self> {
+        let (first, rest) = points.split_first()?;
+        let bounds = rest
+            .iter()
+            .fold(Self::from_corners(*first, *first), |bounds, point| Self {
+                min: Point::new(bounds.min.x.min(point.x), bounds.min.y.min(point.y)),
+                max: Point::new(bounds.max.x.max(point.x), bounds.max.y.max(point.y)),
+            });
+        Some(bounds)
+    }
+
     pub fn from_origin_size(origin: Point, size: Size) -> Self {
         Self::from_corners(origin, origin.translate(size.width, size.height))
     }

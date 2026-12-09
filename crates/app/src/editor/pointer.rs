@@ -1,9 +1,9 @@
-use egui::{Context, Event, PointerButton, Response};
-use scattershot_core::{AnnotationId, NoteTarget, Point, Rect, Shape};
+use egui::{Context, Event, InputState, PointerButton, Response};
+use scattershot_core::{AnnotationId, Document, Point, Rect, Shape};
 
 use super::gesture::{self, ActiveGesture, ArrowEnd, Gesture, Handle};
-use super::text_entry::{EntryTarget, TextEntry};
-use super::tool::Tool;
+use super::tool::{ShapeKind, Tool};
+use super::view::View;
 use super::{Editor, Selection};
 
 /// Screen points, so handles remain reachable however far the view zooms out.
@@ -15,6 +15,12 @@ const SNAP_THRESHOLD: f32 = 6.0;
 /// How far outside a mark's visible parts a press still selects it, in screen points.
 const HIT_SLOP: f32 = 4.0;
 
+/// Screen points, independent of the screenshot resolution or canvas zoom.
+const STROKE_SAMPLE_SPACING: f32 = 1.0;
+
+/// Screen points, so a jitter at high zoom is still discarded.
+const MIN_STROKE_EXTENT: f32 = 8.0;
+
 impl Editor {
     pub(super) fn handle_pointer(&mut self, ctx: &Context, response: &Response) {
         let view = self.viewport.view();
@@ -24,7 +30,8 @@ impl Editor {
             .map(|pointer| view.to_image(pointer));
         let stopped = response.drag_stopped_by(PointerButton::Primary);
         if let Some(pointer) = pointer {
-            if response.drag_started_by(PointerButton::Primary) {
+            let started = response.drag_started_by(PointerButton::Primary);
+            if started {
                 let press = ctx
                     .input(|input| input.pointer.press_origin())
                     .map_or(pointer, |press| view.to_image(press));
@@ -34,10 +41,23 @@ impl Editor {
             if (response.dragged_by(PointerButton::Primary) || stopped)
                 && let Some(active) = &mut self.gesture
             {
-                let modifiers = ctx.input(|input| input.modifiers);
-                let snap_threshold = (self.smart_guides && !modifiers.command)
-                    .then(|| view.length_to_image(SNAP_THRESHOLD));
-                active.update(&mut self.document, pointer, modifiers.shift, snap_threshold);
+                ctx.input(|input| {
+                    let modifiers = input.modifiers;
+                    if let ActiveGesture::Mark {
+                        gesture: gesture @ Gesture::DrawStroke { .. },
+                        ..
+                    } = active
+                    {
+                        if !sample_stroke_events(gesture, &mut self.document, view, input, started)
+                        {
+                            gesture.update(&mut self.document, pointer, modifiers);
+                        }
+                    } else {
+                        let snap_threshold = (self.smart_guides && !modifiers.command)
+                            .then(|| view.length_to_image(SNAP_THRESHOLD));
+                        active.update(&mut self.document, pointer, modifiers, snap_threshold);
+                    }
+                });
             }
             if response.clicked_by(PointerButton::Primary) {
                 self.click(ctx, pointer, response.double_clicked());
@@ -62,7 +82,9 @@ impl Editor {
             }
             return;
         }
-        if let Some((id, handle)) = self.grabbed_handle(press) {
+        if self.tool != Tool::Draw
+            && let Some((id, handle)) = self.grabbed_handle(press)
+        {
             let annotation = self.document.get(id).expect("the selection exists");
             let gesture = Gesture::grab(annotation, handle);
             self.history.record(&self.document);
@@ -94,12 +116,16 @@ impl Editor {
                 from: press,
                 to: pointer,
             },
-            Tool::Box => Shape::Box {
-                rect: Rect::from_corners(press, pointer),
-            },
-            Tool::Note => Shape::Note {
-                target: NoteTarget::Region(Rect::from_corners(press, pointer)),
-                comment: String::new(),
+            Tool::Outline | Tool::Filled => {
+                let rect = Rect::from_corners(press, pointer);
+                let filled = self.tool == Tool::Filled;
+                match self.shape_kind {
+                    ShapeKind::Rect => Shape::Rect { rect, filled },
+                    ShapeKind::Ellipse => Shape::Ellipse { rect, filled },
+                }
+            }
+            Tool::Draw => Shape::Stroke {
+                points: vec![press],
             },
             Tool::Select | Tool::Text | Tool::Layers => {
                 unreachable!("these tools do not draw on drag")
@@ -113,11 +139,12 @@ impl Editor {
                 id,
                 end: ArrowEnd::To,
             },
-            _ => Gesture::Resize {
+            Tool::Outline | Tool::Filled => Gesture::DrawShape { id, anchor: press },
+            Tool::Draw => Gesture::DrawStroke {
                 id,
-                anchor: press,
-                original: None,
+                spacing: self.viewport.view().length_to_image(STROKE_SAMPLE_SPACING),
             },
+            Tool::Select | Tool::Text | Tool::Layers => unreachable!("these tools do not draw"),
         };
         self.selection = Some(Selection::Mark(id));
         self.gesture = Some(ActiveGesture::Mark {
@@ -136,18 +163,9 @@ impl Editor {
         } = active
         {
             let id = gesture.id();
-            let annotation = self.document.get_mut(id).expect("the drawn mark exists");
-            let accidental = gesture::is_accidental(annotation);
-            if let Shape::Note { target, .. } = &mut annotation.shape {
-                // A note dragged too small to be a region was meant as a pin.
-                if accidental && let Gesture::Resize { anchor, .. } = gesture {
-                    *target = NoteTarget::Point(anchor);
-                }
-                // The comment settles this record so undo removes the note and comment together.
-                self.text_entry = Some(TextEntry::new(EntryTarget::Mark(id), String::new()));
-                return;
-            }
-            if accidental {
+            let annotation = self.document.get(id).expect("the drawn mark exists");
+            let minimum = self.viewport.view().length_to_image(MIN_STROKE_EXTENT);
+            if gesture::is_accidental(annotation, minimum) {
                 self.document.remove(id);
                 self.selection = None;
             }
@@ -165,7 +183,7 @@ impl Editor {
     }
 
     fn click(&mut self, ctx: &Context, point: Point, double: bool) {
-        // A click away from an open entry only closes it, rather than also pinning a mark.
+        // Clicking away finishes typing without also adding a text mark.
         if self.text_entry.is_some() {
             self.finish_text_entry();
             return;
@@ -192,7 +210,8 @@ impl Editor {
                 });
                 self.click_layer(point, modifiers, double);
             }
-            Tool::Select | Tool::Arrow | Tool::Box => {
+            Tool::Draw => {}
+            Tool::Select | Tool::Arrow | Tool::Outline | Tool::Filled => {
                 let hit = self.hit(ctx, point);
                 self.selection = hit.map(Selection::Mark);
                 if self.tool == Tool::Select
@@ -202,10 +221,6 @@ impl Editor {
                     self.edit_text(id);
                 }
             }
-            Tool::Note => self.add_with_entry(Shape::Note {
-                target: NoteTarget::Point(gesture::clamp_to_image(point, self.document.size())),
-                comment: String::new(),
-            }),
             Tool::Text => {
                 let hit_text = self.hit(ctx, point).filter(|id| {
                     matches!(
@@ -215,10 +230,7 @@ impl Editor {
                 });
                 match hit_text {
                     Some(id) => self.edit_text(id),
-                    None => self.add_with_entry(Shape::Text {
-                        origin: gesture::clamp_to_image(point, self.document.size()),
-                        text: String::new(),
-                    }),
+                    None => self.add_text(gesture::clamp_to_image(point, self.document.size())),
                 }
             }
         }
@@ -239,14 +251,59 @@ impl Editor {
     /// The topmost mark under `point`.
     fn hit(&mut self, ctx: &Context, point: Point) -> Option<AnnotationId> {
         let tolerance = self.viewport.view().length_to_image(HIT_SLOP);
-        let image = self.document.size();
-        let mut topmost = None;
-        for (annotation, number) in self.document.numbered() {
-            let sprites = self.sprites.place(ctx, annotation, number, image);
-            if gesture::hits(annotation, &sprites, point, tolerance) {
-                topmost = Some(annotation.id);
-            }
-        }
-        topmost
+        self.document
+            .annotations()
+            .iter()
+            .rev()
+            .find_map(|annotation| {
+                let sprite = self.sprites.place(ctx, annotation);
+                gesture::hits(annotation, sprite, point, tolerance).then_some(annotation.id)
+            })
     }
+}
+
+/// Returns whether a release was sampled, so subsequent hover positions are ignored.
+fn sample_stroke_events(
+    gesture: &mut Gesture,
+    document: &mut Document,
+    view: View,
+    input: &InputState,
+    started: bool,
+) -> bool {
+    let after_press = if started {
+        input
+            .events
+            .iter()
+            .rposition(|event| {
+                matches!(
+                    event,
+                    Event::PointerButton {
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        ..
+                    }
+                )
+            })
+            .map_or(0, |index| index + 1)
+    } else {
+        0
+    };
+    for event in &input.events[after_press..] {
+        match event {
+            Event::PointerMoved(position) => {
+                gesture.update(document, view.to_image(*position), input.modifiers);
+            }
+            Event::PointerButton {
+                button: PointerButton::Primary,
+                pressed: false,
+                pos,
+                modifiers,
+            } => {
+                gesture.update(document, view.to_image(*pos), *modifiers);
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }

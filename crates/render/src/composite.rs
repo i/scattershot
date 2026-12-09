@@ -1,11 +1,10 @@
 use scattershot_core::{
-    Annotation, Document, NoteTarget, Point, Rect, Shape, Size, arrow_geometry, note_layout,
-    text_origin,
+    Annotation, Document, Point, Rect, Shape, arrow_geometry, smooth_stroke, text_origin,
 };
-use tiny_skia::{FillRule, LineCap, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
+use tiny_skia::{FillRule, LineCap, LineJoin, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 
 use crate::pixels::Screenshot;
-use crate::sprite::{badge, note_label, paint, text_label};
+use crate::sprite::{paint, text_label};
 
 /// The screenshot with every annotation drawn over it, at the screenshot's
 /// resolution.
@@ -20,18 +19,17 @@ pub fn composite(document: &Document, rgba: &[u8]) -> Pixmap {
 
 /// Draws every annotation over `pixmap`, which has the document's size.
 pub(crate) fn draw_annotations(pixmap: &mut Pixmap, document: &Document) {
-    let image = document.size();
-    for (annotation, number) in document.numbered() {
-        draw_annotation(pixmap, annotation, number, image);
+    for annotation in document.annotations() {
+        draw_annotation(pixmap, annotation);
     }
 }
 
-fn draw_annotation(pixmap: &mut Pixmap, annotation: &Annotation, number: Option<u32>, image: Size) {
+fn draw_annotation(pixmap: &mut Pixmap, annotation: &Annotation) {
     let style = &annotation.style;
     match &annotation.shape {
         Shape::Arrow { from, to } => {
             let geometry = arrow_geometry(*from, *to, style);
-            stroke_line(pixmap, *from, geometry.shaft_end, annotation);
+            stroke_line(pixmap, [*from, geometry.shaft_end], annotation);
             let mut head = PathBuilder::new();
             head.move_to(geometry.head[0].x, geometry.head[0].y);
             head.line_to(geometry.head[1].x, geometry.head[1].y);
@@ -47,40 +45,32 @@ fn draw_annotation(pixmap: &mut Pixmap, annotation: &Annotation, number: Option<
                 );
             }
         }
-        Shape::Box { rect } => stroke_rect(pixmap, *rect, annotation),
+        Shape::Rect { rect, filled } | Shape::Ellipse { rect, filled } => {
+            draw_shape(pixmap, *rect, *filled, annotation);
+        }
+        Shape::Stroke { points } => stroke_line(pixmap, smooth_stroke(points), annotation),
         Shape::Text { origin, text } => {
             if let Some(label) = text_label(text, style) {
                 stamp(pixmap, &label, text_origin(*origin));
             }
         }
-        Shape::Note { target, comment } => {
-            if let NoteTarget::Region(rect) = target {
-                stroke_rect(pixmap, *rect, annotation);
-            }
-            let label = note_label(comment, style);
-            let label_size = label.as_ref().map(pixmap_size);
-            let badge = badge(
-                number.expect("Document::numbered numbers every note"),
-                style,
-            );
-            let badge_size = pixmap_size(&badge);
-            let layout = note_layout(*target, badge_size, label_size, image);
-            stamp(pixmap, &badge, layout.badge_origin);
-            if let (Some(label), Some(origin)) = (label, layout.label_origin) {
-                stamp(pixmap, &label, origin);
-            }
-        }
     }
 }
 
-fn pixmap_size(pixmap: &Pixmap) -> Size {
-    Size::new(pixmap.width() as f32, pixmap.height() as f32)
-}
-
-fn stroke_line(pixmap: &mut Pixmap, from: Point, to: Point, annotation: &Annotation) {
+fn stroke_line(
+    pixmap: &mut Pixmap,
+    points: impl IntoIterator<Item = Point>,
+    annotation: &Annotation,
+) {
+    let mut points = points.into_iter();
+    let Some(start) = points.next() else {
+        return;
+    };
     let mut path = PathBuilder::new();
-    path.move_to(from.x, from.y);
-    path.line_to(to.x, to.y);
+    path.move_to(start.x, start.y);
+    for point in points {
+        path.line_to(point.x, point.y);
+    }
     if let Some(path) = path.finish() {
         pixmap.stroke_path(
             &path,
@@ -88,6 +78,7 @@ fn stroke_line(pixmap: &mut Pixmap, from: Point, to: Point, annotation: &Annotat
             &Stroke {
                 width: annotation.style.size,
                 line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
                 ..Stroke::default()
             },
             Transform::identity(),
@@ -96,22 +87,41 @@ fn stroke_line(pixmap: &mut Pixmap, from: Point, to: Point, annotation: &Annotat
     }
 }
 
-fn stroke_rect(pixmap: &mut Pixmap, rect: Rect, annotation: &Annotation) {
+fn draw_shape(pixmap: &mut Pixmap, rect: Rect, filled: bool, annotation: &Annotation) {
     let Some(bounds) =
         tiny_skia::Rect::from_ltrb(rect.min().x, rect.min().y, rect.max().x, rect.max().y)
     else {
         return;
     };
-    pixmap.stroke_path(
-        &PathBuilder::from_rect(bounds),
-        &paint(annotation.style.color),
-        &Stroke {
-            width: annotation.style.size,
-            ..Stroke::default()
-        },
-        Transform::identity(),
-        None,
-    );
+    let path = if matches!(annotation.shape, Shape::Ellipse { .. }) {
+        let Some(path) = PathBuilder::from_oval(bounds) else {
+            return;
+        };
+        path
+    } else {
+        PathBuilder::from_rect(bounds)
+    };
+    let paint = paint(annotation.style.color.with_alpha(255));
+    if filled {
+        pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    } else {
+        pixmap.stroke_path(
+            &path,
+            &paint,
+            &Stroke {
+                width: annotation.style.size,
+                ..Stroke::default()
+            },
+            Transform::identity(),
+            None,
+        );
+    }
 }
 
 /// Sprites land on whole pixels, as the editor draws them, so text is not
@@ -164,29 +174,49 @@ mod tests {
     }
 
     #[test]
-    fn a_note_label_at_the_edge_stays_inside_the_export() {
-        let mut document = Document::new(200, 60);
+    fn a_filled_ellipse_paints_the_interior_but_not_the_bounds_corners() {
+        let rect = Rect::from_corners(Point::new(10.0, 10.0), Point::new(50.0, 40.0));
+        let pixmap = composite_mark(Shape::Ellipse { rect, filled: true });
+        assert_eq!(pixel(&pixmap, 30, 25), [255, 0, 0, 255]);
+        assert_eq!(pixel(&pixmap, 12, 12), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn an_outlined_rectangle_leaves_the_center_untouched() {
+        let rect = Rect::from_corners(Point::new(10.0, 10.0), Point::new(50.0, 40.0));
+        let pixmap = composite_mark(Shape::Rect {
+            rect,
+            filled: false,
+        });
+        assert_eq!(pixel(&pixmap, 10, 25), [255, 0, 0, 255]);
+        assert_eq!(pixel(&pixmap, 30, 25), [255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn a_stroke_paints_a_continuous_path_with_round_caps() {
+        let pixmap = composite_mark(Shape::Stroke {
+            points: vec![
+                Point::new(10.0, 10.0),
+                Point::new(30.0, 10.0),
+                Point::new(30.0, 40.0),
+                Point::new(30.0, 50.0),
+            ],
+        });
+        assert_eq!(pixel(&pixmap, 9, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&pixmap, 20, 10), [255, 0, 0, 255]);
+        assert_eq!(pixel(&pixmap, 30, 40), [255, 0, 0, 255]);
+        assert_eq!(pixel(&pixmap, 20, 30), [255, 255, 255, 255]);
+    }
+
+    fn composite_mark(shape: Shape) -> Pixmap {
+        let mut document = Document::new(60, 60);
         document.add(
             Style {
-                color: Color::rgb(0, 90, 255),
-                size: 2.0,
+                color: Color::rgb(255, 0, 0),
+                size: 4.0,
             },
-            Shape::Note {
-                target: NoteTarget::Point(Point::new(195.0, 30.0)),
-                comment: "Label overflows its button".to_owned(),
-            },
+            shape,
         );
-
-        let pixmap = composite(&document, &white(200, 60));
-
-        let blue_columns = (0..150)
-            .filter(|&x| {
-                (0..60).any(|y| pixel(&pixmap, x, y)[2] == 255 && pixel(&pixmap, x, y)[0] < 100)
-            })
-            .count();
-        assert!(
-            blue_columns > 50,
-            "the comment chip is drawn left of the badge"
-        );
+        composite(&document, &white(60, 60))
     }
 }

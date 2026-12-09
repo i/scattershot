@@ -16,6 +16,7 @@ mod pointer;
 mod shortcuts;
 mod sprites;
 mod text_entry;
+mod theme;
 mod tool;
 mod toolbar;
 mod view;
@@ -23,11 +24,13 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use self::theme::install_fonts;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{Align, CentralPanel, Layout, Panel, Role, Sense, Ui, WidgetInfo};
-use scattershot_core::{AnnotationId, Document, LayerId, Style};
+use scattershot_core::{AnnotationId, Color, Document, LayerId, Style};
 
 use self::detection::Detection;
 use self::gesture::ActiveGesture;
@@ -36,7 +39,7 @@ use self::layer_clipboard::LayerClipboard;
 use self::layer_preview::LayerPreview;
 use self::sprites::Sprites;
 use self::text_entry::TextEntry;
-use self::tool::Tool;
+use self::tool::{ShapeKind, Tool};
 use self::view::Viewport;
 use crate::clipboard::SystemClipboard;
 use crate::screenshot::Screenshot;
@@ -54,8 +57,10 @@ pub struct Editor {
     history: History,
     save_root: PathBuf,
     tool: Tool,
+    shape_kind: ShapeKind,
     /// What the next mark is drawn with.
     style: Style,
+    recent_colors: Vec<Color>,
     default_size: f32,
     selection: Option<Selection>,
     layer_clipboard: LayerClipboard,
@@ -83,10 +88,12 @@ impl Editor {
             history: History::default(),
             save_root,
             tool: Tool::Layers,
+            shape_kind: ShapeKind::default(),
             style: Style {
-                color: toolbar::PALETTE[0].1,
+                color: Color::rgb(255, 59, 48),
                 size: default_size,
             },
+            recent_colors: Vec::new(),
             default_size,
             selection: None,
             layer_clipboard: LayerClipboard::default(),
@@ -110,7 +117,9 @@ impl Editor {
             self.status = status;
         }
         shortcuts::handle(self, ui);
-        Panel::top("toolbar").show(ui, |ui| toolbar::show(self, ui));
+        Panel::top("toolbar")
+            .frame(toolbar::frame())
+            .show(ui, |ui| toolbar::show(self, ui));
         Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         CentralPanel::no_frame().show(ui, |ui| self.canvas(ui));
         self.sprites.end_frame();
@@ -149,7 +158,13 @@ impl Editor {
     }
 
     fn canvas(&mut self, ui: &mut Ui) {
-        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let sense = if self.tool == Tool::Draw {
+            // Pointer samples matter even before a normal click becomes a drag.
+            Sense::drag()
+        } else {
+            Sense::click_and_drag()
+        };
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), sense);
         response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, "Screenshot"));
         let ctx = ui.ctx();
         self.viewport.layout(rect, ctx.pixels_per_point());

@@ -1,73 +1,81 @@
+use objc2::rc::Retained;
 use objc2::{MainThreadMarker, available};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSScreenSaverWindowLevel,
+    NSApplication, NSApplicationActivationPolicy, NSScreenSaverWindowLevel, NSWindow,
     NSWindowCollectionBehavior,
 };
+use objc2_foundation::NSString;
 use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
 
-pub(super) fn configure_event_loop(options: &mut eframe::NativeOptions) {
-    // winit would otherwise promote the capture process to Regular during launch.
-    options.event_loop_builder = Some(Box::new(|builder| {
+pub(super) fn configure_event_loop(options: &mut eframe::NativeOptions, activate_on_launch: bool) {
+    options.event_loop_builder = Some(Box::new(move |builder| {
         builder
             .with_activation_policy(ActivationPolicy::Accessory)
-            .with_activate_ignoring_other_apps(true);
+            .with_activate_ignoring_other_apps(activate_on_launch);
     }));
 }
 
-pub(super) fn prepare_windows() {
-    let main_thread = MainThreadMarker::new().expect("overlay windows run on the main thread");
-    let application = NSApplication::sharedApplication(main_thread);
-    let behavior = NSWindowCollectionBehavior::CanJoinAllSpaces
-        | NSWindowCollectionBehavior::FullScreenAuxiliary
-        | NSWindowCollectionBehavior::Stationary
-        | NSWindowCollectionBehavior::IgnoresCycle;
-
-    // eframe does not expose native handles for immediate viewports.
-    for window in &application.windows() {
-        if window.level() != NSScreenSaverWindowLevel {
-            window.setLevel(NSScreenSaverWindowLevel);
-            window.setCollectionBehavior(behavior);
-        }
-    }
-    request_activation(&application);
-}
-
-pub(crate) fn focus_window(frame: &eframe::Frame) -> bool {
-    let Some(window) = frame.winit_window() else {
-        return true;
-    };
-    // eframe only shows the root window after it has painted the first frame.
-    if window.is_visible() != Some(true) {
-        return false;
-    }
-
-    let main_thread = MainThreadMarker::new().expect("window focus runs on the main thread");
-    request_activation(&NSApplication::sharedApplication(main_thread));
-    // The root must end up key even if showing a secondary viewport made it key first.
-    window.focus_window();
-    true
-}
-
-pub(super) fn check_activation() {
-    let main_thread = MainThreadMarker::new().expect("window focus runs on the main thread");
-    if !NSApplication::sharedApplication(main_thread).isActive() {
-        eprintln!(
-            "scattershot: the capture overlay is visible but macOS did not give it keyboard focus"
+pub(super) fn prepare_overlay(title: &str) {
+    if let Some(window) = overlay_window(title) {
+        window.setLevel(NSScreenSaverWindowLevel);
+        window.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::Stationary
+                | NSWindowCollectionBehavior::IgnoresCycle,
         );
     }
 }
 
-fn request_activation(application: &NSApplication) {
-    if available!(macos = 14.0) && !application.isActive() {
-        application.activate();
+pub(super) fn activate() {
+    let application = application();
+    if !application.isActive() {
+        if available!(macos = 14.0) {
+            application.activate();
+        } else {
+            #[allow(deprecated)]
+            application.activateIgnoringOtherApps(true);
+        }
     }
 }
 
-pub(super) fn restore_editor_policy() -> Result<(), String> {
-    let main_thread = MainThreadMarker::new().expect("the editor runs on the main thread");
-    let application = NSApplication::sharedApplication(main_thread);
-    if !application.setActivationPolicy(NSApplicationActivationPolicy::Regular) {
-        return Err("cannot make the editor a regular macOS application".into());
+pub(super) fn focus_overlay(title: &str) {
+    activate();
+    if let Some(window) = overlay_window(title) {
+        window.makeKeyAndOrderFront(None);
     }
-    Ok(())
+}
+
+pub(super) fn overlay_is_key(title: &str) -> bool {
+    application().isActive() && overlay_window(title).is_some_and(|window| window.isKeyWindow())
+}
+
+pub(super) fn set_regular_policy(regular: bool) -> Result<(), String> {
+    let policy = if regular {
+        NSApplicationActivationPolicy::Regular
+    } else {
+        NSApplicationActivationPolicy::Accessory
+    };
+    if application().setActivationPolicy(policy) {
+        Ok(())
+    } else {
+        Err(format!(
+            "cannot switch to the {policy:?} macOS activation policy"
+        ))
+    }
+}
+
+fn application() -> Retained<NSApplication> {
+    let main_thread = MainThreadMarker::new().expect("overlay windows run on the main thread");
+    NSApplication::sharedApplication(main_thread)
+}
+
+fn overlay_window(title: &str) -> Option<Retained<NSWindow>> {
+    let title = NSString::from_str(title);
+    // Immediate viewports don't expose native handles. Match only the named overlay,
+    // not every app window: editors must stay at their ordinary window level.
+    application()
+        .windows()
+        .iter()
+        .find(|window| *window.title() == *title)
 }

@@ -25,11 +25,8 @@ pub(crate) fn em_for_line_height(height: f32) -> f32 {
     height * units_per_em / (font.height_unscaled() + font.line_gap_unscaled())
 }
 
-/// Lays `text` out at an em size of `px` pixels. Explicit newlines always
-/// break; with `max_width`, lines also wrap at separators between words.
-/// Leading spaces and extra spaces between words are preserved and can
-/// overflow the limit, just as a word wider than `max_width` can.
-pub fn layout(text: &str, px: f32, max_width: Option<f32>) -> TextBlock {
+/// Lays `text` out at an em size of `px` pixels, breaking at explicit newlines.
+pub fn layout(text: &str, px: f32) -> TextBlock {
     let font = &*FONT;
     let units_per_em = font
         .units_per_em()
@@ -41,46 +38,27 @@ pub fn layout(text: &str, px: f32, max_width: Option<f32>) -> TextBlock {
 
     let mut glyphs = Vec::new();
     let mut widest = 0.0f32;
-    let mut line = 0usize;
-    for paragraph in text.split('\n') {
+    let mut lines = 0;
+    for (line, text) in text.split('\n').enumerate() {
         let mut caret = 0.0f32;
-        let mut has_word = false;
-        for (index, word) in paragraph.split(' ').enumerate() {
-            let separator = if index == 0 { 0.0 } else { space_width };
-            // Only a separator between words may become a soft line break.
-            if has_word
-                && !word.is_empty()
-                && max_width
-                    .is_some_and(|max_width| caret + separator + measure(&scaled, word) > max_width)
-            {
-                line += 1;
-                caret = 0.0;
+        let baseline = line as f32 * line_height + scaled.ascent();
+        for character in text.chars() {
+            if character == ' ' {
+                caret += space_width;
             } else {
-                caret += separator;
-            }
-            has_word |= !word.is_empty();
-
-            let baseline = line as f32 * line_height + scaled.ascent();
-            for character in word.chars() {
                 let id = font.glyph_id(character);
                 glyphs.push(id.with_scale_and_position(scale, point(caret, baseline)));
                 caret += scaled.h_advance(id);
             }
-            widest = widest.max(caret);
         }
-        line += 1;
+        widest = widest.max(caret);
+        lines += 1;
     }
 
     TextBlock {
         glyphs,
-        size: Size::new(widest, line as f32 * line_height - scaled.line_gap()),
+        size: Size::new(widest, lines as f32 * line_height - scaled.line_gap()),
     }
-}
-
-fn measure<F: Font>(scaled: &impl ScaleFont<F>, word: &str) -> f32 {
-    word.chars()
-        .map(|character| scaled.h_advance(scaled.glyph_id(character)))
-        .sum()
 }
 
 /// Draws `block` with its top-left corner at `(x, y)` in `pixmap`.
@@ -147,19 +125,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wraps_between_words_at_the_max_width() {
-        let one_line = layout("alpha beta gamma", 20.0, None);
-        let wrapped = layout("alpha beta gamma", 20.0, Some(one_line.size.width * 0.7));
-
-        assert!(wrapped.size.height > one_line.size.height * 1.5);
-        assert!(wrapped.size.width <= one_line.size.width * 0.7);
-    }
-
-    #[test]
     fn leading_spaces_make_a_line_wider() {
-        let plain = layout("text", 20.0, None);
-        let indented_once = layout(" text", 20.0, None);
-        let indented_twice = layout("  text", 20.0, None);
+        let plain = layout("text", 20.0);
+        let indented_once = layout(" text", 20.0);
+        let indented_twice = layout("  text", 20.0);
         assert!(indented_once.size.width > plain.size.width);
         assert!(indented_twice.size.width > indented_once.size.width);
     }

@@ -17,6 +17,10 @@ const GUIDES: Key = Key::G;
 /// Runs before any widget sees the frame's keys, so Copy and Save can finish
 /// an open text entry and Cmd+Enter is not handled by the text widget.
 pub(super) fn handle(editor: &mut Editor, ui: &Ui) {
+    if super::toolbar::color_picker_open(ui.ctx()) {
+        return;
+    }
+
     let editing_text = editor.text_entry.is_some() || ui.text_edit_focused();
     if ui.input_mut(|input| input.consume_shortcut(&COPY_AND_FINISH)) {
         editor.copy();

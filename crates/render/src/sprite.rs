@@ -2,7 +2,7 @@
 //! can cache it as a texture and the exporter can stamp it onto the image.
 
 use scattershot_core::{Color, Size, Style};
-use tiny_skia::{FillRule, IntSize, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{FillRule, IntSize, Paint, PathBuilder, Pixmap, Transform};
 
 use crate::text;
 
@@ -12,7 +12,6 @@ pub fn text_label(text: &str, style: &Style) -> Option<Pixmap> {
     label(
         text,
         style.text_px(),
-        None,
         style.color,
         style.color.contrasting().with_alpha(225),
     )
@@ -21,70 +20,11 @@ pub fn text_label(text: &str, style: &Style) -> Option<Pixmap> {
 /// The padded sprite dimensions in whole image pixels, without rasterizing.
 /// Like `text_label`, returns `None` for blank text.
 pub fn text_label_size(text: &str, style: &Style) -> Option<Size> {
-    LabelLayout::new(text, style.text_px(), None).map(|layout| layout.size)
+    LabelLayout::new(text, style.text_px()).map(|layout| layout.size)
 }
 
-/// A note's comment in a chip of the mark's color. Wraps at about forty
-/// characters so a long comment does not cover the whole screenshot.
-pub fn note_label(comment: &str, style: &Style) -> Option<Pixmap> {
-    let px = style.note_text_px();
-    label(
-        comment.trim(),
-        px,
-        Some(px * 22.0),
-        style.color.contrasting(),
-        style.color,
-    )
-}
-
-/// The numbered disc that marks a note's anchor, ringed in the contrasting
-/// color so it shows on top of its own color.
-pub fn badge(number: u32, style: &Style) -> Pixmap {
-    let radius = style.badge_radius();
-    let ring = (style.size * 0.5).max(1.0);
-    let side = ((radius + ring) * 2.0).ceil();
-    let mut pixmap = Pixmap::new(side as u32, side as u32).expect("a badge has a positive size");
-    let center = side / 2.0;
-    let disc =
-        PathBuilder::from_circle(center, center, radius).expect("a badge has a positive radius");
-
-    pixmap.fill_path(
-        &disc,
-        &paint(style.color),
-        FillRule::Winding,
-        Transform::identity(),
-        None,
-    );
-    pixmap.stroke_path(
-        &disc,
-        &paint(style.color.contrasting()),
-        &Stroke {
-            width: ring,
-            ..Stroke::default()
-        },
-        Transform::identity(),
-        None,
-    );
-
-    let digits = text::layout(&number.to_string(), radius * 1.1, None);
-    text::draw(
-        &digits,
-        &mut pixmap,
-        center - digits.size.width / 2.0,
-        center - digits.size.height / 2.0,
-        style.color.contrasting(),
-    );
-    pixmap
-}
-
-pub(crate) fn label(
-    text: &str,
-    px: f32,
-    max_width: Option<f32>,
-    foreground: Color,
-    background: Color,
-) -> Option<Pixmap> {
-    let layout = LabelLayout::new(text, px, max_width)?;
+pub(crate) fn label(text: &str, px: f32, foreground: Color, background: Color) -> Option<Pixmap> {
+    let layout = LabelLayout::new(text, px)?;
     let Size { width, height } = layout.size;
     let mut pixmap = Pixmap::new(width as u32, height as u32)?;
 
@@ -114,12 +54,12 @@ struct LabelLayout {
 }
 
 impl LabelLayout {
-    fn new(text: &str, px: f32, max_width: Option<f32>) -> Option<Self> {
+    fn new(text: &str, px: f32) -> Option<Self> {
         if text.trim().is_empty() {
             return None;
         }
 
-        let block = text::layout(text, px, max_width);
+        let block = text::layout(text, px);
         let padding_x = px * 0.4;
         let padding_y = px * 0.2;
         let width = (block.size.width + padding_x * 2.0).ceil() as u32;

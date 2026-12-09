@@ -39,7 +39,7 @@ pub(crate) fn draw(image: Screenshot<'_>, source: Rect, text: &str, target: Rect
     } else {
         Cow::Borrowed(text)
     };
-    let block = text::layout(&line, text::em_for_line_height(height as f32), None);
+    let block = text::layout(&line, text::em_for_line_height(height as f32));
     let y = (height as f32 - block.size.height) / 2.0;
     text::draw(&block, &mut patch, 0.0, y, foreground);
     patch

@@ -372,8 +372,9 @@ fn output_without_edits_is_identical_to_the_annotated_screenshot() {
             color: Color::BLACK,
             size: 2.0,
         },
-        Shape::Box {
+        Shape::Rect {
             rect: rect(4, 4, 24, 18),
+            filled: false,
         },
     );
     let rgba = [200; 40 * 32 * 4];
@@ -476,8 +477,9 @@ fn comparison_draws_marks_on_the_after_panel_only() {
             color: Color::BLACK,
             size: 2.0,
         },
-        Shape::Box {
+        Shape::Rect {
             rect: rect(4, 40, 30, 30),
+            filled: false,
         },
     );
 

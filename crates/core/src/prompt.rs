@@ -1,7 +1,7 @@
 use std::fmt::Write;
 use std::path::Path;
 
-use crate::{ChangeSpec, MarkSpec, PixelPoint, PixelRect, Spec, TargetSpec};
+use crate::{ChangeSpec, MarkSpec, PixelPoint, PixelRect, Spec};
 
 /// The annotated image's name and the directory it was saved in.
 pub struct SavedFiles<'a> {
@@ -19,7 +19,7 @@ pub fn prompt_markdown(spec: &Spec, saved: Option<&SavedFiles<'_>>) -> String {
         (false, true) => " on the attached before/after screenshot",
     };
     let coordinate_space = if has_changes {
-        "original screenshot, in both halves; notes and marks are drawn on the after half"
+        "original screenshot, in both halves; marks are drawn on the after half"
     } else if saved.is_some() {
         "screenshot"
     } else {
@@ -38,20 +38,12 @@ pub fn prompt_markdown(spec: &Spec, saved: Option<&SavedFiles<'_>>) -> String {
         .expect("writing to a String cannot fail");
     }
 
-    if !spec.notes.is_empty() {
-        out.push('\n');
-        for note in &spec.notes {
-            let target = match note.target {
-                TargetSpec::Point(point) => format!("at {}", describe_point(point)),
-                TargetSpec::Region(region) => format!("region {}", describe_region(region)),
-            };
-            let comment = if note.comment.is_empty() {
-                "(no comment; see the image)"
-            } else {
-                &note.comment
-            };
-            write!(out, "{}. [{target}] ", note.number).expect("writing to a String cannot fail");
-            push_list_text(&mut out, comment, 3);
+    if !spec.text.is_empty() {
+        out.push_str("\nWritten on the image:\n");
+        for text in &spec.text {
+            write!(out, "- At {}: ", describe_point(text.origin))
+                .expect("writing to a String cannot fail");
+            push_list_text(&mut out, &text.text, 2);
         }
     }
 
@@ -74,9 +66,10 @@ pub fn prompt_markdown(spec: &Spec, saved: Option<&SavedFiles<'_>>) -> String {
                         describe_point(*to)
                     )
                 }
-                MarkSpec::Box { region } => format!("box {}", describe_region(*region)),
-                MarkSpec::Text { origin, text } => {
-                    format!("text at {}: \"{text}\"", describe_point(*origin))
+                MarkSpec::Rect { region, filled } => describe_shape("rectangle", *region, *filled),
+                MarkSpec::Ellipse { region, filled } => describe_shape("ellipse", *region, *filled),
+                MarkSpec::Stroke { region } => {
+                    format!("freehand stroke around {}", describe_region(*region))
                 }
             };
             out.push_str("- ");
@@ -186,38 +179,23 @@ fn describe_region(region: PixelRect) -> String {
     )
 }
 
+fn describe_shape(name: &str, region: PixelRect, filled: bool) -> String {
+    let treatment = if filled { "filled" } else { "outlined" };
+    format!("{treatment} {name} at {}", describe_region(region))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        Color, Document, Layer, LayerEdit, LayerId, LayerKind, NoteTarget, Point, Rect, Shape,
-        Style,
-    };
+    use crate::{Color, Document, Layer, LayerEdit, LayerId, LayerKind, Point, Rect, Shape, Style};
 
     #[test]
-    fn save_prompt_lists_annotated_path_then_numbered_notes_then_marks() {
+    fn save_prompt_lists_annotated_path_then_the_written_feedback() {
         let style = Style {
             color: Color::BLACK,
             size: 2.0,
         };
         let mut document = Document::new(1440, 900);
-        document.add(
-            style,
-            Shape::Note {
-                target: NoteTarget::Region(Rect::from_corners(
-                    Point::new(120.0, 40.0),
-                    Point::new(420.0, 88.0),
-                )),
-                comment: "Button text is truncated\nLeave room for translations".to_owned(),
-            },
-        );
-        document.add(
-            style,
-            Shape::Note {
-                target: NoteTarget::Point(Point::new(800.0, 410.0)),
-                comment: String::new(),
-            },
-        );
         document.add(
             style,
             Shape::Text {
@@ -239,13 +217,9 @@ mod tests {
              \n\
              - Annotated: /tmp/export/annotated.png\n\
              \n\
-             1. [region (120, 40) 300x48] Button text is truncated\n\
-             \x20\x20\x20Leave room for translations\n\
-             2. [at (800, 410)] (no comment; see the image)\n\
-             \n\
-             Also marked on the image:\n\
-             - text at (5, 6): \"too much padding\n\
-             \x20\x20on both sides\"\n"
+             Written on the image:\n\
+             - At (5, 6): too much padding\n\
+             \x20\x20on both sides\n"
         );
     }
 
@@ -258,9 +232,9 @@ mod tests {
         let mut document = Document::new(800, 600);
         document.add(
             style,
-            Shape::Note {
-                target: NoteTarget::Point(Point::new(25.0, 40.0)),
-                comment: "Align with the heading".to_owned(),
+            Shape::Text {
+                origin: Point::new(25.0, 40.0),
+                text: "Align with the heading".to_owned(),
             },
         );
         document.add(
@@ -270,20 +244,43 @@ mod tests {
                 to: Point::new(25.0, 40.0),
             },
         );
+        let rect = Rect::from_corners(Point::new(30.0, 40.0), Point::new(70.0, 90.0));
+        document.add(
+            style,
+            Shape::Rect {
+                rect,
+                filled: false,
+            },
+        );
+        document.add(style, Shape::Ellipse { rect, filled: true });
+        document.add(
+            style,
+            Shape::Stroke {
+                points: vec![
+                    Point::new(50.0, 50.0),
+                    Point::new(30.0, 40.0),
+                    Point::new(70.0, 90.0),
+                ],
+            },
+        );
 
         assert_eq!(
             prompt_markdown(&Spec::new(&document), None),
             "UI feedback from Scattershot on the attached screenshot. Coordinates are pixels in the 800x600 image.\n\
              \n\
-             1. [at (25, 40)] Align with the heading\n\
+             Written on the image:\n\
+             - At (25, 40): Align with the heading\n\
              \n\
              Also marked on the image:\n\
-             - arrow from (10, 40) to (25, 40)\n"
+             - arrow from (10, 40) to (25, 40)\n\
+             - outlined rectangle at (30, 40) 40x50\n\
+             - filled ellipse at (30, 40) 40x50\n\
+             - freehand stroke around (30, 40) 40x50\n"
         );
     }
 
     #[test]
-    fn edit_prompt_describes_changes_between_notes_and_marks() {
+    fn edit_prompt_describes_changes_between_written_feedback_and_other_marks() {
         let mut document = Document::new(800, 600);
         let style = Style {
             color: Color::BLACK,
@@ -291,9 +288,9 @@ mod tests {
         };
         document.add(
             style,
-            Shape::Note {
-                target: NoteTarget::Point(Point::new(25.0, 40.0)),
-                comment: "Keep the heading".to_owned(),
+            Shape::Text {
+                origin: Point::new(25.0, 40.0),
+                text: "Keep the heading".to_owned(),
             },
         );
         document.add(
@@ -382,9 +379,10 @@ mod tests {
 
         assert_eq!(
             prompt_markdown(&spec, None),
-            "UI feedback from Scattershot on the attached before/after screenshot. Coordinates are pixels in the 800x600 original screenshot, in both halves; notes and marks are drawn on the after half.\n\
+            "UI feedback from Scattershot on the attached before/after screenshot. Coordinates are pixels in the 800x600 original screenshot, in both halves; marks are drawn on the after half.\n\
              \n\
-             1. [at (25, 40)] Keep the heading\n\
+             Written on the image:\n\
+             - At (25, 40): Keep the heading\n\
              \n\
              Make the UI match the after image. Changes, lettered as on the image:\n\
              A. Region at (120, 40) 300x48: move 12px right and 4px down.\n\
@@ -408,7 +406,7 @@ mod tests {
         };
         assert!(
             prompt_markdown(&spec, Some(&saved)).starts_with(
-                "UI feedback from Scattershot. Coordinates are pixels in the 800x600 original screenshot, in both halves; notes and marks are drawn on the after half.\n\
+                "UI feedback from Scattershot. Coordinates are pixels in the 800x600 original screenshot, in both halves; marks are drawn on the after half.\n\
                  \n\
                  - Annotated: /tmp/export/annotated.png\n",
             )

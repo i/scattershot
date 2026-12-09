@@ -28,8 +28,8 @@ impl Editor {
         clipboard.entries.sort_unstable_by_key(|&(id, _)| id);
         clipboard.last_paste_offset = Point::default();
         self.status = match clipboard.entries.len() {
-            1 => "Copied 1 layer. Cmd+V pastes it.".into(),
-            count => format!("Copied {count} layers. Cmd+V pastes them."),
+            1 => "Copied 1 layer. ⌘V pastes it.".into(),
+            count => format!("Copied {count} layers. ⌘V pastes them."),
         };
         true
     }

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use global_hotkey::hotkey::HotKey;
 
-const DEFAULT_HOTKEY: &str = "cmd+shift+2";
+const DEFAULT_HOTKEY: &str = "cmdorctrl+shift+2";
 
 #[derive(Parser)]
 #[command(version, about = "Annotate screenshots for coding agents")]
@@ -46,15 +46,15 @@ pub enum Command {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use global_hotkey::hotkey::{Code, Modifiers};
+    use global_hotkey::hotkey::{CMD_OR_CTRL, Code, Modifiers};
 
     #[test]
-    fn daemon_defaults_to_command_shift_two() {
+    fn daemon_defaults_to_platform_shortcut() {
         let cli = Cli::try_parse_from(["scattershot", "daemon"]).unwrap();
         let Command::Daemon { hotkey, .. } = cli.command else {
             panic!("expected the daemon command");
         };
-        assert!(hotkey.matches(Modifiers::META | Modifiers::SHIFT, Code::Digit2));
+        assert!(hotkey.matches(CMD_OR_CTRL | Modifiers::SHIFT, Code::Digit2));
     }
 
     #[test]
