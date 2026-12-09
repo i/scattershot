@@ -46,7 +46,7 @@ impl LayerPreview {
         if !stamps.is_empty()
             && (stamps
                 .iter()
-                .any(|stamp| matches!(stamp, Stamp::Patch { layer } if layer.source == image))
+                .any(|stamp| matches!(stamp, Stamp::Patch { target, .. } if *target == image))
                 || *self.base_has_alpha.get_or_insert_with(|| {
                     screenshot
                         .rgba
@@ -117,7 +117,7 @@ impl LayerPreview {
         } = screenshot;
         for &stamp in stamps {
             match stamp {
-                Stamp::Patch { layer } => {
+                Stamp::Patch { layer, .. } => {
                     let cached = self.layers.entry(layer.id).or_default();
                     cached.patch.get_or_insert_with(|| {
                         ImageTexture::layer(
@@ -152,7 +152,7 @@ impl LayerPreview {
     fn cached_stamp(&self, stamp: Stamp<'_>) -> (Rect, &ImageTexture, bool) {
         let cached = |layer: &Layer| &self.layers[&layer.id];
         let (rect, texture) = match stamp {
-            Stamp::Patch { layer } => (layer.source, cached(layer).patch.as_ref()),
+            Stamp::Patch { layer, target } => (target, cached(layer).patch.as_ref()),
             Stamp::Pixels { layer, target } => (target, cached(layer).original.as_ref()),
             Stamp::Retyped { layer, target, .. } => (
                 target,

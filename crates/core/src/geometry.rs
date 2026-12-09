@@ -117,6 +117,22 @@ impl Rect {
         )
     }
 
+    /// Where `self` lands when `from` is moved and scaled onto `to`.
+    pub fn project(self, from: Rect, to: Rect) -> Rect {
+        let map = |point: Point| {
+            to.min.translate(
+                (point.x - from.min.x) * to.width() / from.width(),
+                (point.y - from.min.y) * to.height() / from.height(),
+            )
+        };
+        Rect::from_corners(map(self.min), map(self.max))
+    }
+
+    /// The rectangle with both corners on whole pixels.
+    pub fn rounded(self) -> Rect {
+        Rect::from_corners(self.min.rounded(), self.max.rounded())
+    }
+
     pub fn contains_rect(self, other: Rect) -> bool {
         self.contains(other.min) && self.contains(other.max)
     }

@@ -14,8 +14,11 @@ pub fn layer_pixels(width: u32, height: u32, rgba: &[u8], source: Rect) -> Pixma
 
 #[derive(Clone, Copy, Debug)]
 pub enum Stamp<'a> {
+    /// The background behind `layer`'s element, drawn at `target`: its
+    /// source for a detected layer, or where a copy sat in a pasted card.
     Patch {
         layer: &'a Layer,
+        target: Rect,
     },
     Pixels {
         layer: &'a Layer,
@@ -28,32 +31,46 @@ pub enum Stamp<'a> {
     },
 }
 
-/// Detected source patches, then surviving contents in document edit order
-/// (detected layers, then copies). Patches must not erase moved contents.
+/// Detected source patches, then surviving contents in document change
+/// order (detected layers, then copies). Patches must not erase moved
+/// contents. A pasted card's copy is followed by patches where the copies
+/// that came in it no longer sit, before any of them is drawn.
 pub fn after_stamps(document: &Document) -> Vec<Stamp<'_>> {
-    let edits = document.edits();
-    let mut stamps = Vec::with_capacity(edits.size_hint().0 * 2);
+    let changes: Vec<_> = document.changes().collect();
+    let mut stamps = Vec::with_capacity(changes.len() * 2);
     stamps.extend(
-        edits
+        changes
+            .iter()
             .take_while(|(layer, _)| !document.is_copy(layer.id))
-            .map(|(layer, _)| Stamp::Patch { layer }),
-    );
-    stamps.extend(
-        document
-            .edits()
-            .filter(|(_, edit)| !edit.removed)
-            .map(|(layer, edit)| {
-                let target = edit.target;
-                match edit.text.as_deref() {
-                    Some(text) => Stamp::Retyped {
-                        layer,
-                        text,
-                        target,
-                    },
-                    None => Stamp::Pixels { layer, target },
-                }
+            .map(|&(layer, _)| Stamp::Patch {
+                layer,
+                target: layer.source,
             }),
     );
+    for &(layer, edit) in &changes {
+        if !edit.removed {
+            let target = edit.target;
+            stamps.push(match edit.text.as_deref() {
+                Some(text) => Stamp::Retyped {
+                    layer,
+                    text,
+                    target,
+                },
+                None => Stamp::Pixels { layer, target },
+            });
+        }
+        stamps.extend(document.copies().iter().filter_map(|inner| {
+            if document.container(inner.id) != Some(layer.id) {
+                return None;
+            }
+            let rest = document.resting_place(inner.id)?;
+            let edit = document.edit(inner.id)?;
+            (edit.removed || edit.target != rest).then_some(Stamp::Patch {
+                layer: inner,
+                target: rest,
+            })
+        }));
+    }
     stamps
 }
 
@@ -64,9 +81,15 @@ pub fn after(document: &Document, rgba: &[u8]) -> Pixmap {
     let mut pixmap = image.pixmap();
     for stamp in after_stamps(document) {
         match stamp {
-            Stamp::Patch { layer } => {
+            Stamp::Patch { layer, target } if target == layer.source => {
                 Patch::new(image, layer.source).apply(&mut pixmap, layer.source)
             }
+            Stamp::Patch { layer, target } => stamp_pixels(
+                &mut pixmap,
+                &Patch::new(image, layer.source).cut_out(),
+                target,
+                BlendMode::SourceOver,
+            ),
             Stamp::Pixels { layer, target } => stamp_pixels(
                 &mut pixmap,
                 &cutout(image, layer.source),

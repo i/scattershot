@@ -971,3 +971,49 @@ fn each_selected_layer_gets_one_frame_on_itself_and_nothing_wraps_them() {
         );
     }
 }
+
+#[test]
+fn a_command_dragged_card_brings_its_label_to_retype_or_delete_in_the_copy() {
+    let label = LayerKind::Text {
+        text: "Label".into(),
+        words: Vec::new(),
+    };
+    let mut harness = harness(vec![region(), child(label)]);
+    let (from, to) = (screen(&harness, 110.0, 40.0), screen(&harness, 310.0, 40.0));
+    command_drag(&mut harness, from, to);
+    let document = &harness.state().document;
+    let [card, label] = document.copies() else {
+        panic!("expected the card and its label: {:?}", document.copies());
+    };
+    let (card, label) = (card.id, label.id);
+    assert_eq!(document.container(label), Some(card));
+    let at = document.placement(label).min().translate(10.0, 10.0);
+
+    double_click(&mut harness, at.x, at.y);
+    type_text(&mut harness, "Renamed");
+    harness.key_press(Key::Enter);
+    harness.run();
+    let document = &harness.state().document;
+    assert_eq!(
+        document.edit(label).unwrap().text.as_deref(),
+        Some("Renamed")
+    );
+    assert!(
+        document.edit(LayerId(1)).is_none(),
+        "the original is untouched"
+    );
+
+    let card_at = document.placement(card).max().translate(-5.0, -5.0);
+    modified_click(&mut harness, card_at.x, card_at.y, Modifiers::SHIFT);
+    assert_eq!(harness.state().selected_layers(), [label]);
+    assert_eq!(
+        harness.state().status,
+        super::super::layers::OVERLAPPING_SELECTION
+    );
+
+    harness.key_press(Key::Delete);
+    harness.run();
+    let document = &harness.state().document;
+    assert!(document.edit(label).unwrap().removed);
+    assert!(document.layer(card).is_some(), "the card copy stays");
+}

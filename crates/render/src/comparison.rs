@@ -18,7 +18,7 @@ const HEADING_HEIGHT: u32 = 24;
 /// chips. The user's marks go on the after panel, where the editor showed
 /// them, and over the chips so a chip never hides what the user wrote.
 pub fn output(document: &Document, rgba: &[u8]) -> Pixmap {
-    if document.edits().next().is_none() {
+    if document.changes().next().is_none() {
         return crate::composite(document, rgba);
     }
     let mut before = Screenshot::new(document.width(), document.height(), rgba).pixmap();
@@ -28,7 +28,7 @@ pub fn output(document: &Document, rgba: &[u8]) -> Pixmap {
         dash: StrokeDash::new(vec![5.0, 3.0], 0.0),
         ..Stroke::default()
     };
-    for (index, (layer, edit)) in document.edits().enumerate() {
+    for (index, (layer, edit)) in document.changes().enumerate() {
         let chip = label(&change_label(index), 12.0, Color::WHITE, CHANGE_COLOR)
             .expect("change labels are nonblank and fit in a chip");
         mark(&mut before, layer.source, &chip, &dash);

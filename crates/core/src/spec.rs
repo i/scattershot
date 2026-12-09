@@ -26,6 +26,9 @@ pub struct ChangeSpec {
     pub label: String,
     pub layer: LayerSpec,
     pub copy: bool,
+    /// For a copy that came inside a pasted container and was changed
+    /// there: the container's change, so the change reads relative to it.
+    pub within: Option<WithinSpec>,
     /// The layer's position and size in the after image, or `None` if removed.
     pub after: Option<PixelRect>,
     /// Replacement text, if the layer was retyped and is still visible.
@@ -37,6 +40,14 @@ pub struct LayerSpec {
     pub region: PixelRect,
     /// The original recognized text, if this was a text layer.
     pub text: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct WithinSpec {
+    /// The label of the pasted container's change.
+    pub label: String,
+    /// Whether the layer left the place it came in, inside the container.
+    pub moved: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -96,8 +107,15 @@ impl Spec {
             }
         }
 
-        let changes = document
-            .edits()
+        let changes: Vec<_> = document.changes().collect();
+        let label_of = |id| {
+            changes
+                .iter()
+                .position(|(layer, _)| layer.id == id)
+                .map(change_label)
+        };
+        let changes = changes
+            .iter()
             .enumerate()
             .map(|(index, (layer, edit))| {
                 let original_text = match &layer.kind {
@@ -110,6 +128,20 @@ impl Spec {
                     .as_ref()
                     .filter(|&text| after.is_some() && Some(text) != original_text)
                     .cloned();
+                // The nearest container that is itself a change: one that
+                // only rode along in a bigger copy is not lettered.
+                let mut container = document.container(layer.id);
+                let mut within = None;
+                while let Some(id) = container {
+                    if let Some(label) = label_of(id) {
+                        within = Some(WithinSpec {
+                            label,
+                            moved: document.resting_place(layer.id) != Some(edit.target),
+                        });
+                        break;
+                    }
+                    container = document.container(id);
+                }
                 ChangeSpec {
                     label: change_label(index),
                     layer: LayerSpec {
@@ -117,6 +149,7 @@ impl Spec {
                         text: original_text.cloned(),
                     },
                     copy: document.is_copy(layer.id),
+                    within,
                     after,
                     text,
                 }
@@ -288,6 +321,7 @@ mod tests {
                         text: Some("Before".to_owned()),
                     },
                     copy: false,
+                    within: None,
                     after: Some(PixelRect {
                         x: 15,
                         y: 8,
@@ -308,6 +342,7 @@ mod tests {
                         text: None,
                     },
                     copy: false,
+                    within: None,
                     after: None,
                     text: None,
                 },

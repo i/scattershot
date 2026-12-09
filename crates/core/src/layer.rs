@@ -56,12 +56,16 @@ impl LayerEdit {
     }
 
     pub fn changes(&self, layer: &Layer) -> bool {
-        let text_changed = match (&self.text, &layer.kind) {
+        self.removed || self.target != layer.source || self.retypes(layer)
+    }
+
+    /// Whether the edit replaces `layer`'s text with different text.
+    pub fn retypes(&self, layer: &Layer) -> bool {
+        match (&self.text, &layer.kind) {
             (Some(text), LayerKind::Text { text: original, .. }) => text != original,
             (Some(_), LayerKind::Region) => true,
             (None, _) => false,
-        };
-        self.removed || self.target != layer.source || text_changed
+        }
     }
 }
 

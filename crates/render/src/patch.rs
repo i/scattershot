@@ -8,11 +8,7 @@ use crate::pixels::{Screenshot, copy_pixels, size};
 /// Reconstructs the source background as a sprite. Its alpha feathers the
 /// fill around the element and is zero outside the element's footprint.
 pub fn background_patch(width: u32, height: u32, rgba: &[u8], source: Rect) -> Pixmap {
-    let mut patch = Patch::new(Screenshot::new(width, height, rgba), source);
-    if let Some(coverage) = &patch.coverage {
-        element_mask::cut_out(&mut patch.background, coverage);
-    }
-    patch.background
+    Patch::new(Screenshot::new(width, height, rgba), source).cut_out()
 }
 
 pub(crate) struct Patch {
@@ -28,6 +24,14 @@ impl Patch {
             coverage: element_mask::coverage(image, source, &background),
             background: background.rasterize(width, height),
         }
+    }
+
+    /// The background as a sprite whose alpha is the element's coverage.
+    pub fn cut_out(mut self) -> Pixmap {
+        if let Some(coverage) = &self.coverage {
+            element_mask::cut_out(&mut self.background, coverage);
+        }
+        self.background
     }
 
     pub fn apply(&self, destination: &mut Pixmap, source: Rect) {

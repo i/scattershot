@@ -92,14 +92,21 @@ fn describe_change(change: &ChangeSpec) -> String {
         source.x, source.y, source.width, source.height,
     )
     .expect("writing to a String cannot fail");
+    if let Some(within) = &change.within {
+        write!(description, "in copy {}, ", within.label).expect("writing to a String cannot fail");
+    }
 
     let Some(target) = change.after else {
         description.push_str("remove it.");
         return description;
     };
 
-    let moved = source.x != target.x || source.y != target.y;
     let resized = source.width != target.width || source.height != target.height;
+    if let Some(within) = &change.within {
+        describe_change_within(&mut description, within.moved, target, resized, change);
+        return description;
+    }
+    let moved = source.x != target.x || source.y != target.y;
     if change.copy {
         write!(description, "add a copy at ({}, {})", target.x, target.y)
             .expect("writing to a String cannot fail");
@@ -139,6 +146,31 @@ fn describe_change(change: &ChangeSpec) -> String {
     }
     description.push('.');
     description
+}
+
+/// The source is where the original sits, so a copy that came in a pasted
+/// card is placed absolutely, and only if it left its place in the card.
+fn describe_change_within(
+    description: &mut String,
+    moved: bool,
+    target: PixelRect,
+    resized: bool,
+    change: &ChangeSpec,
+) {
+    let mut parts = Vec::new();
+    if moved {
+        let mut part = format!("move it to ({}, {})", target.x, target.y);
+        if resized {
+            write!(part, " resized to {}x{}", target.width, target.height)
+                .expect("writing to a String cannot fail");
+        }
+        parts.push(part);
+    }
+    if let Some(text) = &change.text {
+        parts.push(format!("change the text to \"{text}\""));
+    }
+    description.push_str(&parts.join(" and "));
+    description.push('.');
 }
 
 fn describe_relative_move(out: &mut String, source: PixelRect, target: PixelRect) {
@@ -471,6 +503,83 @@ mod tests {
              C. Text \"OK\" at (120, 100) 300x48: add a copy at (440, 100) with the text \"Cancel\".\n\
              D. Text \"OK\" at (120, 100) 300x48: add a copy at (440, 160) resized to 320x48 with the text \"Cancel\".\n\
              E. Region at (120, 40) 300x48: add a copy at (440, 220) resized to 320x48.\n"
+            ),
+            "{markdown}"
+        );
+    }
+
+    #[test]
+    fn edit_prompt_describes_edits_inside_a_copied_card_relative_to_its_copy() {
+        let rect = |left: f32, top: f32, right: f32, bottom: f32| {
+            Rect::from_corners(Point::new(left, top), Point::new(right, bottom))
+        };
+        let text = |id, source, words: &str| Layer {
+            id: LayerId(id),
+            source,
+            kind: LayerKind::Text {
+                text: words.into(),
+                words: Vec::new(),
+            },
+            parent: Some(LayerId(0)),
+        };
+        let mut document = Document::new(800, 600);
+        document.set_layers(vec![
+            Layer {
+                id: LayerId(0),
+                source: rect(100.0, 100.0, 300.0, 200.0),
+                kind: LayerKind::Region,
+                parent: None,
+            },
+            text(1, rect(120.0, 110.0, 200.0, 130.0), "Revenue"),
+            text(2, rect(120.0, 140.0, 240.0, 180.0), "$1,250"),
+            text(3, rect(220.0, 110.0, 280.0, 130.0), "+12%"),
+        ]);
+        let card = document.paste(LayerId(0), rect(400.0, 100.0, 600.0, 200.0));
+        let inside = |document: &Document, words: &str| {
+            document
+                .copies()
+                .iter()
+                .find(|copy| matches!(&copy.kind, LayerKind::Text { text, .. } if text == words))
+                .unwrap()
+                .id
+        };
+        let (title, figure, badge) = (
+            inside(&document, "Revenue"),
+            inside(&document, "$1,250"),
+            inside(&document, "+12%"),
+        );
+        let edit = |document: &Document, id| document.edit(id).unwrap().clone();
+        document.set_edit(
+            title,
+            LayerEdit {
+                text: Some("Churn".into()),
+                ..edit(&document, title)
+            },
+        );
+        document.set_edit(
+            figure,
+            LayerEdit {
+                target: rect(420.0, 150.0, 540.0, 190.0),
+                ..edit(&document, figure)
+            },
+        );
+        document.set_edit(
+            badge,
+            LayerEdit {
+                removed: true,
+                ..edit(&document, badge)
+            },
+        );
+        assert!(document.container(title) == Some(card));
+
+        let markdown = prompt_markdown(&Spec::new(&document), None);
+
+        assert!(
+            markdown.ends_with(
+                "A. Region at (100, 100) 200x100: add a copy at (400, 100).\n\
+             B. Text \"$1,250\" at (120, 140) 120x40: in copy A, move it to (420, 150).\n\
+             C. Text \"Revenue\" at (120, 110) 80x20: in copy A, change the text to \"Churn\".\n\
+             D. Text \"+12%\" at (220, 110) 60x20: in copy A, remove it.\n"
             ),
             "{markdown}"
         );

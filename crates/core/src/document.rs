@@ -149,16 +149,86 @@ impl Document {
         id.0 as usize >= self.layers.len()
     }
 
-    /// Pastes a copy of `of` at `target`, carrying its replacement text if it
-    /// was retyped. The copy reads the same source pixels as `of`, sits in no
-    /// layer and contains none, so it can always be edited.
+    /// Pastes a copy of `of` at `target`, together with copies of the layers
+    /// inside it, so a pasted card keeps labels that can be retyped. Each
+    /// copy carries its original's replacement text, reads the same source
+    /// pixels as its original, and can always be edited. Returns the copy of
+    /// `of`; the other copies sit in it, or in each other, as their
+    /// originals do, and ride along when it moves (see `set_edit`).
     pub fn paste(&mut self, of: LayerId, target: Rect) -> LayerId {
+        // A copy's contents are where its copies put them; a detected
+        // layer's are where detection found them.
+        let copying_a_copy = self.is_copy(of);
+        let position = |document: &Self, id| {
+            if copying_a_copy {
+                document.placement(id)
+            } else {
+                document.layer(id).expect("the copied layer exists").source
+            }
+        };
+        let contents = self.contents(of);
+        let top = self.paste_one(of, None, target);
+        let mut pasted = vec![(of, top)];
+        for (inner, container) in contents {
+            let new_container = pasted
+                .iter()
+                .find(|&&(original, _)| original == container)
+                .map(|&(_, copy)| copy)
+                .expect("containers are pasted before their contents");
+            let at = carried(
+                position(self, inner),
+                self.layer(inner).expect("the copied layer exists").source,
+                self.layer(container).expect("the container exists").source,
+                position(self, container),
+                self.placement(new_container),
+            );
+            let copy = self.paste_one(inner, Some(new_container), at);
+            pasted.push((inner, copy));
+        }
+        top
+    }
+
+    /// The layers inside `of`, each with the layer it sits in: `of` or an
+    /// earlier entry. Containers come before their contents.
+    fn contents(&self, of: LayerId) -> Vec<(LayerId, LayerId)> {
+        if self.is_copy(of) {
+            return self
+                .copies
+                .iter()
+                .filter(|copy| self.copy_contains(of, copy.id))
+                .map(|copy| (copy.id, copy.parent.expect("a copy inside another has one")))
+                .collect();
+        }
+        let source = self.layers[of.0 as usize].source;
+        let area = |layer: &Layer| layer.source.width() * layer.source.height();
+        let mut inside: Vec<&Layer> = self
+            .layers
+            .iter()
+            .filter(|layer| layer.id != of && source.contains_rect(layer.source))
+            .collect();
+        inside.sort_by(|a, b| area(b).total_cmp(&area(a)).then(a.id.cmp(&b.id)));
+        inside
+            .iter()
+            .enumerate()
+            .map(|(index, layer)| {
+                // Larger layers come first, so the last one that contains
+                // `layer` is the smallest.
+                let container = inside[..index]
+                    .iter()
+                    .rfind(|outer| outer.source.contains_rect(layer.source))
+                    .map_or(of, |outer| outer.id);
+                (layer.id, container)
+            })
+            .collect()
+    }
+
+    fn paste_one(&mut self, of: LayerId, container: Option<LayerId>, target: Rect) -> LayerId {
         let original = self.layer(of).expect("the copied layer exists");
         let copy = Layer {
             id: LayerId(self.next_copy_id),
             source: original.source,
             kind: original.kind.clone(),
-            parent: None,
+            parent: container,
         };
         let edit = LayerEdit {
             target,
@@ -172,12 +242,120 @@ impl Document {
         id
     }
 
-    /// Deletes a copy outright: unlike a detected layer, it has no original
-    /// position to leave empty.
+    /// Deletes a pasted copy outright, with what is inside it: unlike a
+    /// detected layer, it has no original position to leave empty.
     pub fn remove_copy(&mut self, id: LayerId) {
         assert!(self.is_copy(id), "only copies are deleted outright");
-        self.copies.retain(|copy| copy.id != id);
-        self.edits.remove(&id);
+        let removed: Vec<LayerId> = self
+            .copies
+            .iter()
+            .filter(|copy| copy.id == id || self.copy_contains(id, copy.id))
+            .map(|copy| copy.id)
+            .collect();
+        self.copies.retain(|copy| !removed.contains(&copy.id));
+        for id in removed {
+            self.edits.remove(&id);
+        }
+    }
+
+    /// The copy that copy `id` was pasted in, if it came with a container.
+    pub fn container(&self, id: LayerId) -> Option<LayerId> {
+        if self.is_copy(id) {
+            self.layer(id).expect("the layer exists").parent
+        } else {
+            None
+        }
+    }
+
+    /// Whether copy `inner` was pasted inside copy `outer`, at any depth.
+    pub fn copy_contains(&self, outer: LayerId, inner: LayerId) -> bool {
+        let mut current = self.container(inner);
+        while let Some(container) = current {
+            if container == outer {
+                return true;
+            }
+            current = self.container(container);
+        }
+        false
+    }
+
+    /// Where a layer's pixels are drawn, removed or not: its edit's target,
+    /// or its source when unedited.
+    pub fn placement(&self, id: LayerId) -> Rect {
+        self.edits.get(&id).map_or_else(
+            || self.layer(id).expect("the layer exists").source,
+            |edit| edit.target,
+        )
+    }
+
+    /// Where a copy pasted in a container sits until it is moved on its
+    /// own: where its original sits in the container's original.
+    pub fn resting_place(&self, id: LayerId) -> Option<Rect> {
+        let container = self.container(id)?;
+        let source = self.layer(container).expect("the container exists").source;
+        let layer = self.layer(id).expect("the layer exists");
+        Some(
+            layer
+                .source
+                .project(source, self.placement(container))
+                .rounded(),
+        )
+    }
+
+    /// The edits the user made, in `edits` order: copies that came inside a
+    /// pasted container and still sit in it unchanged are left out, since
+    /// the container's copy already shows them.
+    pub fn changes(&self) -> impl Iterator<Item = (&Layer, &LayerEdit)> {
+        self.edits().filter(|(layer, edit)| {
+            edit.removed
+                || edit.retypes(layer)
+                || self
+                    .resting_place(layer.id)
+                    .is_none_or(|rest| rest != edit.target)
+        })
+    }
+
+    /// Records how `id` should look. An edit that changes nothing is dropped,
+    /// so dragging a layer back to where it was leaves no change behind.
+    /// Moving a copy carries the copies pasted inside it.
+    pub fn set_edit(&mut self, id: LayerId, edit: LayerEdit) {
+        assert!(self.is_editable(id), "edits never nest: see is_editable");
+        assert!(
+            !(edit.removed && self.is_copy(id) && self.container(id).is_none()),
+            "pasted copies are deleted with remove_copy"
+        );
+        let before = self.placement(id);
+        let layer = self.layer(id).expect("the edited layer exists");
+        if edit.changes(layer) {
+            self.edits.insert(id, edit);
+        } else {
+            self.edits.remove(&id);
+        }
+        if self.is_copy(id) {
+            self.carry_contents(id, before);
+        }
+    }
+
+    fn carry_contents(&mut self, id: LayerId, before: Rect) {
+        let after = self.placement(id);
+        if after == before {
+            return;
+        }
+        let source = self.layer(id).expect("the copy exists").source;
+        let inside: Vec<LayerId> = self
+            .copies
+            .iter()
+            .filter(|copy| copy.parent == Some(id))
+            .map(|copy| copy.id)
+            .collect();
+        for inner in inside {
+            let mut edit = self.edits.get(&inner).cloned().unwrap_or_else(|| {
+                LayerEdit::unchanged(self.layer(inner).expect("the copy exists"))
+            });
+            let inner_source = self.layer(inner).expect("the copy exists").source;
+            edit.target = carried(edit.target, inner_source, source, before, after);
+            self.set_edit(inner, edit);
+        }
     }
 
     pub fn edit(&self, id: LayerId) -> Option<&LayerEdit> {
@@ -190,22 +368,6 @@ impl Document {
         self.edits
             .iter()
             .map(|(&id, edit)| (self.layer(id).expect("every edit belongs to a layer"), edit))
-    }
-
-    /// Records how `id` should look. An edit that changes nothing is dropped,
-    /// so dragging a layer back to where it was leaves no change behind.
-    pub fn set_edit(&mut self, id: LayerId, edit: LayerEdit) {
-        assert!(self.is_editable(id), "edits never nest: see is_editable");
-        assert!(
-            !(edit.removed && self.is_copy(id)),
-            "copies are deleted with remove_copy"
-        );
-        let layer = self.layer(id).expect("the edited layer exists");
-        if edit.changes(layer) {
-            self.edits.insert(id, edit);
-        } else {
-            self.edits.remove(&id);
-        }
     }
 
     /// Whether `id` may take an edit: no other edited layer may share any of
@@ -237,6 +399,21 @@ impl Document {
         let source = |id| self.layer(id).expect("the layer exists").source;
         !self.is_copy(a) && !self.is_copy(b) && source(a).overlaps(source(b))
     }
+}
+
+/// Where a layer at `at` goes when the layer it sits in moves from `from` to
+/// `to`. `source` and `container_source` are where the two are in the
+/// screenshot. A layer still where the container's source puts it keeps
+/// exactly that place, so moving or resizing the container again and again
+/// cannot drift it by rounding.
+fn carried(at: Rect, source: Rect, container_source: Rect, from: Rect, to: Rect) -> Rect {
+    let resting = source.project(container_source, from).rounded();
+    if at == resting {
+        source.project(container_source, to)
+    } else {
+        at.project(from, to)
+    }
+    .rounded()
 }
 
 #[cfg(test)]
@@ -397,5 +574,144 @@ mod tests {
 
         assert!(document.layer(copy).is_none());
         assert_eq!(document.edits().count(), 0);
+    }
+
+    fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
+        Rect::from_corners(Point::new(left, top), Point::new(right, bottom))
+    }
+
+    /// A card at (10, 10)-(50, 50) holding a title and, inside a badge, a
+    /// figure.
+    fn card() -> Document {
+        let text = |id, parent, source, words: &str| Layer {
+            id: LayerId(id),
+            source,
+            kind: LayerKind::Text {
+                text: words.into(),
+                words: Vec::new(),
+            },
+            parent: Some(LayerId(parent)),
+        };
+        let mut document = Document::new(200, 100);
+        document.set_layers(vec![
+            layer(0, None, 10.0, 50.0),
+            text(1, 0, rect(14.0, 14.0, 30.0, 20.0), "Total"),
+            Layer {
+                source: rect(14.0, 30.0, 46.0, 46.0),
+                ..layer(2, Some(0), 0.0, 0.0)
+            },
+            text(3, 2, rect(18.0, 34.0, 40.0, 42.0), "1,234"),
+        ]);
+        document
+    }
+
+    #[test]
+    fn pasting_a_container_copies_what_is_inside_and_keeps_its_nesting() {
+        let mut document = card();
+        let card = document.paste(LayerId(0), rect(110.0, 10.0, 150.0, 50.0));
+
+        let title = copy_of(&document, 1);
+        let badge = copy_of(&document, 2);
+        let figure = copy_of(&document, 3);
+        assert_eq!(document.copies().len(), 4);
+        assert_eq!(document.container(title), Some(card));
+        assert_eq!(document.container(badge), Some(card));
+        assert_eq!(document.container(figure), Some(badge));
+        assert_eq!(document.placement(title), rect(114.0, 14.0, 130.0, 20.0));
+        assert_eq!(document.placement(figure), rect(118.0, 34.0, 140.0, 42.0));
+        assert!(
+            document.copies()[0].id == card
+                && document.copies().iter().position(|copy| copy.id == badge)
+                    < document.copies().iter().position(|copy| copy.id == figure),
+            "containers are drawn first, under what is in them"
+        );
+    }
+
+    #[test]
+    fn moving_a_copied_container_carries_its_contents_without_drifting() {
+        let mut document = card();
+        let card = document.paste(LayerId(0), rect(110.0, 10.0, 150.0, 50.0));
+        let title = copy_of(&document, 1);
+        // A resize drag sets a new size on every frame.
+        for width in [43.0, 47.0, 52.0, 58.0, 61.0, 40.0] {
+            document.set_edit(
+                card,
+                LayerEdit {
+                    target: rect(110.0, 10.0, 110.0 + width, 50.0),
+                    text: None,
+                    removed: false,
+                },
+            );
+        }
+        assert_eq!(document.placement(title), rect(114.0, 14.0, 130.0, 20.0));
+
+        let nudged = rect(116.0, 15.0, 132.0, 21.0);
+        document.set_edit(
+            title,
+            LayerEdit {
+                target: nudged,
+                text: None,
+                removed: false,
+            },
+        );
+        document.set_edit(
+            card,
+            LayerEdit {
+                target: rect(130.0, 40.0, 170.0, 80.0),
+                text: None,
+                removed: false,
+            },
+        );
+        assert_eq!(document.placement(title), nudged.translate(20.0, 30.0));
+    }
+
+    #[test]
+    fn removing_a_pasted_container_removes_its_contents() {
+        let mut document = card();
+        let card = document.paste(LayerId(0), rect(110.0, 10.0, 150.0, 50.0));
+        document.remove_copy(card);
+
+        assert!(document.copies().is_empty());
+        assert_eq!(document.edits().count(), 0);
+    }
+
+    #[test]
+    fn changes_leave_out_contents_that_only_ride_along() {
+        let mut document = card();
+        let card = document.paste(LayerId(0), rect(110.0, 10.0, 150.0, 50.0));
+        let (title, badge, figure) = (
+            copy_of(&document, 1),
+            copy_of(&document, 2),
+            copy_of(&document, 3),
+        );
+        let retyped = LayerEdit {
+            text: Some("Churn".into()),
+            ..document.edit(title).unwrap().clone()
+        };
+        document.set_edit(title, retyped);
+        let removed = LayerEdit {
+            removed: true,
+            ..document.edit(figure).unwrap().clone()
+        };
+        document.set_edit(figure, removed);
+
+        let changed: Vec<_> = document.changes().map(|(layer, _)| layer.id).collect();
+        assert_eq!(changed, [card, figure, title], "in paste order");
+        assert_eq!(document.container(figure), Some(badge));
+        assert_eq!(
+            document.resting_place(figure),
+            Some(rect(118.0, 34.0, 140.0, 42.0))
+        );
+    }
+
+    /// The copy pasted from detected layer `original`.
+    fn copy_of(document: &Document, original: u32) -> LayerId {
+        let source = document.layer(LayerId(original)).unwrap().source;
+        document
+            .copies()
+            .iter()
+            .find(|copy| copy.source == source)
+            .expect("the layer was copied")
+            .id
     }
 }

@@ -83,8 +83,7 @@ impl Editor {
             let Some(id) = target.filter(|&id| {
                 !self
                     .document
-                    .layers()
-                    .iter()
+                    .all_layers()
                     .any(|layer| layer.parent == Some(id))
             }) else {
                 let anchor = clamp_to_image(press, self.document.size());
@@ -160,7 +159,10 @@ impl Editor {
             area_b.total_cmp(area_a).then_with(|| a.0.cmp(&b.0))
         });
         for (id, _) in candidates {
-            if !ids.iter().any(|&other| self.document.overlaps(other, id)) {
+            if !ids
+                .iter()
+                .any(|&other| move_together(&self.document, other, id))
+            {
                 ids.push(id);
             }
         }
@@ -174,7 +176,7 @@ impl Editor {
         };
         self.history.record(&self.document);
         for &id in ids {
-            if self.document.is_copy(id) {
+            if self.document.is_copy(id) && self.document.container(id).is_none() {
                 self.document.remove_copy(id);
             } else if self.document.is_editable(id) {
                 let mut edit = current_edit(&self.document, id);
@@ -248,7 +250,7 @@ impl Editor {
         if self
             .selected_layers()
             .iter()
-            .any(|&other| self.document.overlaps(other, id))
+            .any(|&other| move_together(&self.document, other, id))
         {
             return false;
         }
@@ -349,4 +351,10 @@ pub(super) fn visible_rect(document: &Document, layer: &Layer) -> Option<Rect> {
         project(layer.source.min()),
         project(layer.source.max()),
     ))
+}
+
+/// Whether moving both layers would move some pixels twice: they share
+/// pixels, or one is a copy that came inside the other and rides on it.
+fn move_together(document: &Document, a: LayerId, b: LayerId) -> bool {
+    document.overlaps(a, b) || document.copy_contains(a, b) || document.copy_contains(b, a)
 }
