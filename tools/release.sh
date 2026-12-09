@@ -88,6 +88,15 @@ class Scattershot < Formula
     else
       bin.install "scattershot"
     end
+
+    (buildpath/"config.toml").write Utils.safe_popen_read(bin/"scattershot", "config", "--template")
+    (etc/"scattershot").install "config.toml"
+  end
+
+  def caveats
+    <<~EOS
+      Your settings are in #{etc}/scattershot/config.toml. Run "scattershot config" to edit them.
+    EOS
   end
 
   service do

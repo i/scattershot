@@ -1,7 +1,10 @@
+pub(crate) mod command;
+mod locations;
 mod parse;
+mod template;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::fs;
 use std::io;
@@ -10,18 +13,27 @@ use std::path::{Path, PathBuf};
 use egui::Key;
 use global_hotkey::hotkey::HotKey;
 
-const DEFAULT_HOTKEY: &str = "cmdorctrl+shift+2";
+// Spelled per platform because the template shows it to the user.
+#[cfg(target_os = "macos")]
+const DEFAULT_HOTKEY: &str = "cmd+shift+2";
 
-const DEFAULT_SAVE_DIRECTORY: &str = "Pictures/Scattershot";
+#[cfg(not(target_os = "macos"))]
+const DEFAULT_HOTKEY: &str = "ctrl+shift+2";
 
-#[derive(Debug)]
+const DEFAULT_SAVE_DIRECTORY: &str = "~/Pictures/Scattershot";
+
+const DEFAULT_AUTO_SAVE: bool = false;
+
+const DEFAULT_TAKEOVER: bool = false;
+
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Config {
     pub(crate) capture: Vec<HotKey>,
     pub(crate) take_over_macos_shortcuts: bool,
     pub(crate) editor: EditorSettings,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EditorSettings {
     pub(crate) keys: EditorKeys,
     pub(crate) save: SaveSettings,
@@ -46,13 +58,13 @@ impl EditorSettings {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SaveSettings {
     pub(crate) directory: PathBuf,
     pub(crate) auto: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct EditorKeys {
     pub(crate) select: Key,
     pub(crate) layers: Key,
@@ -82,20 +94,10 @@ impl Default for EditorKeys {
 pub(crate) struct ConfigFile {
     home: PathBuf,
     path: PathBuf,
+    state_path: PathBuf,
 }
 
 impl ConfigFile {
-    pub(crate) fn for_user() -> Result<Self, String> {
-        std::env::home_dir()
-            .map(Self::new)
-            .ok_or_else(|| "cannot locate your home directory".into())
-    }
-
-    pub(crate) fn new(home: PathBuf) -> Self {
-        let path = home.join(".scattershot/config.toml");
-        Self { home, path }
-    }
-
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
@@ -122,12 +124,12 @@ impl ConfigFile {
                     .parse()
                     .expect("valid default capture shortcut"),
             ],
-            take_over_macos_shortcuts: false,
+            take_over_macos_shortcuts: DEFAULT_TAKEOVER,
             editor: EditorSettings {
                 keys: EditorKeys::default(),
                 save: SaveSettings {
-                    directory: self.home.join(DEFAULT_SAVE_DIRECTORY),
-                    auto: false,
+                    directory: self.save_directory(Path::new(DEFAULT_SAVE_DIRECTORY)),
+                    auto: DEFAULT_AUTO_SAVE,
                 },
             },
         }

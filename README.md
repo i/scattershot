@@ -62,24 +62,17 @@ Pink lines line things up and make the gaps match. Hold **⌘** to make the guid
 
 ## CHANGE THE SETTINGS
 
-Make `~/.scattershot/config.toml` to use Scattershot instead of the Mac screenshot tool on **⌘⇧4**:
+Run `scattershot config` to open your settings. Homebrew installs them at `<prefix>/etc/scattershot/config.toml`; from source they live at `~/.scattershot/config.toml`. `scattershot config --path` shows the active path, or set `SCATTERSHOT_CONFIG` to use a different file.
+
+To use Scattershot instead of the Mac screenshot tool on **⌘⇧4**:
 
 ```toml
 [shortcuts]
 capture = "cmd+shift+4"
 take_over_macos_shortcuts = true
-
-[shortcuts.editor]
-arrow = "b"
-
-[save]
-auto = false
-directory = "~/Pictures/Scattershot"
 ```
 
-Use a list for more than one capture shortcut. The daemon reloads the file while it runs; new editors get the new keys and save settings. Stop the daemon and **⌘⇧4** goes back to macOS.
-
-Copy keeps the capture in memory by default. Set `auto = true` to also write the PNG and prompt when you copy. **⌘S** always saves. Relative save directories start in `~/.scattershot/`, not wherever you launched the app. Use `--out` to pick a different folder for one run.
+The daemon reloads on edit. Stop it and **⌘⇧4** goes back to macOS. Copy keeps the capture in memory unless you set `auto = true`; **⌘S** always saves. Relative save paths start in your home folder.
 
 ## WHAT THE AGENT GETS
 

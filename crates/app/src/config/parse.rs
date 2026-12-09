@@ -22,7 +22,7 @@ struct RawConfig {
 #[serde(default, deny_unknown_fields)]
 struct RawShortcuts {
     capture: Option<Spanned<Capture>>,
-    take_over_macos_shortcuts: bool,
+    take_over_macos_shortcuts: Option<bool>,
     editor: RawEditor,
 }
 
@@ -76,7 +76,7 @@ struct RawEditor {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawSave {
-    auto: bool,
+    auto: Option<bool>,
     directory: Option<Spanned<PathBuf>>,
 }
 
@@ -109,9 +109,13 @@ impl ConfigFile {
                     .collect::<Result<_, _>>()?,
             };
         }
-        config.take_over_macos_shortcuts = shortcuts.take_over_macos_shortcuts;
+        if let Some(take_over) = shortcuts.take_over_macos_shortcuts {
+            config.take_over_macos_shortcuts = take_over;
+        }
         shortcuts.editor.apply(&mut config.editor.keys, &error)?;
-        config.editor.save.auto = raw.save.auto;
+        if let Some(auto) = raw.save.auto {
+            config.editor.save.auto = auto;
+        }
         if let Some(directory) = raw.save.directory {
             let path = directory.get_ref();
             if path.as_os_str().is_empty() {
@@ -122,13 +126,13 @@ impl ConfigFile {
         Ok(config)
     }
 
-    fn save_directory(&self, path: &Path) -> PathBuf {
+    pub(super) fn save_directory(&self, path: &Path) -> PathBuf {
         if let Ok(relative) = path.strip_prefix("~") {
             self.home.join(relative)
         } else if path.is_absolute() {
             path.to_owned()
         } else {
-            self.path.with_file_name(path)
+            self.home.join(path)
         }
     }
 }

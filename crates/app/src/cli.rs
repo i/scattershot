@@ -17,27 +17,42 @@ pub enum Command {
         /// The screenshot to annotate.
         image: PathBuf,
 
-        /// Override the save directory from ~/.scattershot/config.toml.
+        /// Override the configured save directory.
         #[arg(long)]
         out: Option<PathBuf>,
     },
 
     /// Freeze the displays and select a screenshot.
     Capture {
-        /// Override the save directory from ~/.scattershot/config.toml.
+        /// Override the configured save directory.
         #[arg(long)]
         out: Option<PathBuf>,
     },
 
-    /// Listen for capture shortcuts from ~/.scattershot/config.toml.
+    /// Listen for configured capture shortcuts. Use `scattershot config` to edit them.
     Daemon {
         /// Override the configured capture shortcut(s).
         #[arg(long)]
         hotkey: Option<HotKey>,
 
-        /// Override the save directory from ~/.scattershot/config.toml.
+        /// Override the configured save directory.
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+
+    /// Edit Scattershot's config file in your preferred text editor.
+    Config {
+        /// Print the active config path without opening it.
+        #[arg(long, conflicts_with_all = ["check", "template"])]
+        path: bool,
+
+        /// Validate the config file without opening it.
+        #[arg(long)]
+        check: bool,
+
+        /// Print a config template with all defaults commented out.
+        #[arg(long, conflicts_with = "check")]
+        template: bool,
     },
 }
 

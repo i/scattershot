@@ -44,7 +44,7 @@ pub fn run(hotkey: Option<HotKey>, out: Option<PathBuf>) -> Result<(), String> {
         Box::new(move |creation| {
             let ctx = &creation.egui_ctx;
             capture_session::configure_context(ctx);
-            let mut bindings = Bindings::new(file.path())?;
+            let mut bindings = Bindings::new(file.state_path())?;
             let (monitor, updates, mut config) = Monitor::start(file, ctx.clone())?;
             if let Some(hotkey) = overrides.hotkey {
                 eprintln!(
@@ -98,14 +98,14 @@ struct Bindings {
 }
 
 impl Bindings {
-    fn new(_config_path: &Path) -> Result<Self, String> {
+    fn new(_state_path: &Path) -> Result<Self, String> {
         let manager = GlobalHotKeyManager::new()
             .map_err(|error| format!("cannot start global hotkeys: {error}"))?;
         Ok(Self {
             manager,
             registered: Arc::new(Mutex::new(Vec::new())),
             #[cfg(target_os = "macos")]
-            takeover: Takeover::new(_config_path),
+            takeover: Takeover::new(_state_path),
         })
     }
 

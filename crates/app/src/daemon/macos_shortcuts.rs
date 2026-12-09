@@ -22,10 +22,10 @@ pub(super) struct Takeover<'a> {
 }
 
 impl Takeover<'static> {
-    pub(super) fn new(config_path: &Path) -> Self {
+    pub(super) fn new(state_path: &Path) -> Self {
         Self {
             prefs: Defaults::system(),
-            state_path: config_path.with_file_name("state.toml"),
+            state_path: state_path.to_owned(),
         }
     }
 

@@ -22,6 +22,15 @@ struct Watch {
 }
 
 impl Watch {
+    fn start(file: ConfigFile) -> (Self, Config) {
+        if let Err(error) = file.ensure_exists() {
+            eprintln!("scattershot: {error}");
+        }
+        let watch = Self::new(file);
+        let config = watch.file.load_or_default();
+        (watch, config)
+    }
+
     fn new(file: ConfigFile) -> Self {
         Self {
             modified: modified(&file),
@@ -62,8 +71,7 @@ impl Monitor {
         ctx: Context,
     ) -> Result<(Self, mpsc::Receiver<Update>, Config), String> {
         let shutdown = Shutdown::new()?;
-        let mut watch = Watch::new(file);
-        let config = watch.file.load_or_default();
+        let (mut watch, config) = Watch::start(file);
         let signal = Arc::clone(&shutdown.requested);
         let (stop, stop_rx) = mpsc::channel();
         let (updates, updates_rx) = mpsc::channel();
@@ -161,6 +169,20 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+    use crate::config::tests::TempHome;
+
+    #[test]
+    fn startup_creates_the_default_template_without_waiting_for_a_reload() {
+        let home = TempHome::new("daemon-startup");
+        let file = ConfigFile::new(home.0.clone());
+        let path = file.path().to_owned();
+        let (_, config) = Watch::start(file);
+
+        let generated =
+            crate::config::command::run(crate::config::command::Mode::Template).unwrap();
+        assert_eq!(fs::read_to_string(path).unwrap(), generated);
+        assert!(!config.editor.save.auto);
+    }
 
     #[test]
     fn valid_edits_replace_the_active_config_but_invalid_edits_do_not() {

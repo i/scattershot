@@ -1,5 +1,21 @@
 use super::*;
 
+pub(crate) struct TempHome(pub(crate) PathBuf);
+
+impl TempHome {
+    pub(crate) fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("scattershot-{name}-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 fn file() -> ConfigFile {
     ConfigFile::new(PathBuf::from("/home/test-user"))
 }
@@ -72,10 +88,10 @@ fn invalid_settings_name_the_file_line_and_problem() {
 }
 
 #[test]
-fn save_directory_expands_home_and_resolves_relative_to_the_config() {
+fn save_directory_expands_home_and_resolves_relative_to_home() {
     for (directory, expected) in [
         ("~/shots", "/home/test-user/shots"),
-        ("shots", "/home/test-user/.scattershot/shots"),
+        ("shots", "/home/test-user/shots"),
         ("/tmp/shots", "/tmp/shots"),
     ] {
         let config = file()
@@ -95,4 +111,25 @@ fn explicit_output_directory_overrides_configuration_without_disabling_auto_save
     config.editor.override_output(Some(&out));
     assert_eq!(config.editor.save.directory, out);
     assert!(config.editor.save.auto);
+}
+
+#[test]
+fn the_template_parses_to_the_defaults_with_or_without_comments() {
+    let file = file();
+    let defaults = file.parse("").unwrap();
+    let template = template::template();
+    assert_eq!(file.parse(&template).unwrap(), defaults);
+
+    let uncommented: String = template
+        .lines()
+        .flat_map(|line| {
+            let setting = line.strip_prefix("# ").filter(|line| line.contains(" = "));
+            [setting.unwrap_or(line), "\n"]
+        })
+        .collect();
+    let values = toml::from_str::<toml::Table>(&uncommented).unwrap();
+    assert_eq!(values["shortcuts"].as_table().unwrap().len(), 3);
+    assert_eq!(values["shortcuts"]["editor"].as_table().unwrap().len(), 8);
+    assert_eq!(values["save"].as_table().unwrap().len(), 2);
+    assert_eq!(file.parse(&uncommented).unwrap(), defaults);
 }

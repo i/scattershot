@@ -18,6 +18,7 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use crate::cli::{Cli, Command};
+use crate::config::command::{self, Mode};
 use crate::config::{ConfigFile, EditorSettings};
 use crate::editor::Editor;
 use crate::screenshot::Screenshot;
@@ -28,6 +29,22 @@ fn main() -> ExitCode {
         Command::Edit { image, out } => edit(&image, out),
         Command::Capture { out } => report(editor_settings(out).and_then(capture_session::run)),
         Command::Daemon { hotkey, out } => report(daemon::run(hotkey, out)),
+        Command::Config {
+            path,
+            check,
+            template,
+        } => {
+            let mode = if path {
+                Mode::Path
+            } else if check {
+                Mode::Check
+            } else if template {
+                Mode::Template
+            } else {
+                Mode::Edit
+            };
+            report(command::run(mode).map(|message| print!("{message}")))
+        }
     }
 }
 
