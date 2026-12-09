@@ -119,17 +119,37 @@ impl Editor {
 
     pub(super) fn copy(&mut self) {
         self.finish_pending();
-        let prompt = export::copy_prompt(&self.document);
         let annotated = export::render(&self.screenshot, &self.document);
-        self.output(&annotated, &prompt, None);
+        if self.save.auto {
+            match self.save_output(&annotated) {
+                Ok(()) => return,
+                Err(error) => {
+                    self.copy_ephemeral(&annotated);
+                    self.status = format!("Save failed: {error}. {}", self.status);
+                    return;
+                }
+            }
+        }
+        self.copy_ephemeral(&annotated);
     }
 
     pub(super) fn save(&mut self) {
         self.finish_pending();
-        match export::save(&self.screenshot, &self.document, &self.save_root) {
-            Ok(saved) => self.output(&saved.annotated, &saved.prompt, Some(&saved.directory)),
-            Err(error) => self.status = format!("Save failed: {error}"),
+        let annotated = export::render(&self.screenshot, &self.document);
+        if let Err(error) = self.save_output(&annotated) {
+            self.status = format!("Save failed: {error}");
         }
+    }
+
+    fn save_output(&mut self, annotated: &Pixmap) -> std::io::Result<()> {
+        let saved = export::save(annotated, &self.document, &self.save.directory)?;
+        self.output(annotated, &saved.prompt, Some(&saved.directory));
+        Ok(())
+    }
+
+    fn copy_ephemeral(&mut self, annotated: &Pixmap) {
+        let prompt = export::copy_prompt(&self.document);
+        self.output(annotated, &prompt, None);
     }
 
     fn output(&mut self, annotated: &Pixmap, prompt: &str, directory: Option<&Path>) {
@@ -172,6 +192,12 @@ impl Editor {
         annotated: &Pixmap,
         prompt: &str,
     ) -> Result<(), ClipboardError> {
+        #[cfg(test)]
+        if let Some(copied) = &mut self.copied_prompt {
+            prompt.clone_into(copied);
+            return Ok(());
+        }
+
         let clipboard = match self.clipboard.as_mut() {
             Some(clipboard) => clipboard,
             None => self.clipboard.insert(SystemClipboard::new()?),

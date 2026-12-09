@@ -1,0 +1,94 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use egui::{Key, Modifiers};
+
+use super::{EditorSettings, harness_with_settings};
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("scattershot-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn output(&self) -> PathBuf {
+        self.0.join("output")
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn copying_with_auto_save_writes_the_files_and_copies_the_saved_prompt() {
+    let fixture = Fixture::new("auto-save");
+    let output = fixture.output();
+    let mut settings = EditorSettings::for_test(output.clone());
+    settings.save.auto = true;
+    let mut harness = harness_with_settings(Vec::new(), None, settings);
+    harness.state_mut().copied_prompt = Some(String::new());
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    harness.run();
+
+    let directory = fs::read_dir(output)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(directory.join("annotated.png").is_file());
+    let prompt = fs::read_to_string(directory.join("prompt.md")).unwrap();
+    assert_eq!(
+        harness.state().copied_prompt.as_deref(),
+        Some(prompt.as_str())
+    );
+    let canonical = directory.canonicalize().unwrap();
+    assert!(prompt.contains(canonical.join("annotated.png").to_str().unwrap()));
+    assert!(harness.state().status.contains(canonical.to_str().unwrap()));
+}
+
+#[test]
+fn copying_is_ephemeral_by_default() {
+    let fixture = Fixture::new("ephemeral-copy");
+    let mut harness =
+        harness_with_settings(Vec::new(), None, EditorSettings::for_test(fixture.output()));
+    harness.state_mut().copied_prompt = Some(String::new());
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    harness.run();
+    assert!(!fixture.output().exists());
+    assert!(
+        harness
+            .state()
+            .copied_prompt
+            .as_ref()
+            .is_some_and(|prompt| !prompt.is_empty())
+    );
+}
+
+#[test]
+fn a_failed_auto_save_preserves_the_clipboard_copy_and_reports_the_error() {
+    let fixture = Fixture::new("failed-auto-save");
+    let output = fixture.output();
+    fs::write(&output, "a file, not a directory").unwrap();
+    let mut settings = EditorSettings::for_test(Path::new(&output).join("shots"));
+    settings.save.auto = true;
+    let mut harness = harness_with_settings(Vec::new(), None, settings);
+    harness.state_mut().copied_prompt = Some(String::new());
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    harness.run();
+    assert!(harness.state().status.starts_with("Save failed: "));
+    assert!(
+        harness
+            .state()
+            .copied_prompt
+            .as_ref()
+            .is_some_and(|prompt| !prompt.is_empty())
+    );
+}

@@ -25,6 +25,7 @@ impl Detection {
         screenshot: &Arc<Screenshot>,
         document: &mut Document,
         layer_hint: Option<&str>,
+        layers_key: egui::Key,
     ) -> Option<String> {
         match self {
             Self::NotStarted => Some(self.start(ctx, screenshot)),
@@ -36,7 +37,12 @@ impl Detection {
                         notice: result.notice,
                     };
                     Some(self.notice().or(layer_hint).map_or_else(
-                        || format!("Found {count} layers. Press L to edit the screenshot."),
+                        || {
+                            format!(
+                                "Found {count} layers. Press {} to edit the screenshot.",
+                                layers_key.name()
+                            )
+                        },
                         str::to_owned,
                     ))
                 }

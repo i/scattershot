@@ -13,7 +13,6 @@ const PROMPT: &str = "prompt.md";
 pub struct Saved {
     pub directory: PathBuf,
     pub prompt: String,
-    pub annotated: Pixmap,
 }
 
 pub fn render(screenshot: &Screenshot, document: &Document) -> Pixmap {
@@ -25,10 +24,9 @@ pub fn copy_prompt(document: &Document) -> String {
 }
 
 /// Writes the output image and prompt into a new timestamped folder.
-pub fn save(screenshot: &Screenshot, document: &Document, root: &Path) -> io::Result<Saved> {
+pub fn save(annotated: &Pixmap, document: &Document, root: &Path) -> io::Result<Saved> {
     let stamp = jiff::Zoned::now().strftime("%Y-%m-%d_%H-%M-%S").to_string();
     let directory = new_save_directory(root, &stamp)?;
-    let annotated = render(screenshot, document);
     let png = annotated.encode_png().map_err(io::Error::other)?;
     fs::write(directory.join(ANNOTATED), png)?;
 
@@ -39,11 +37,7 @@ pub fn save(screenshot: &Screenshot, document: &Document, root: &Path) -> io::Re
     let prompt = prompt_markdown(&Spec::new(document), Some(&files));
     fs::write(directory.join(PROMPT), &prompt)?;
 
-    Ok(Saved {
-        directory,
-        prompt,
-        annotated,
-    })
+    Ok(Saved { directory, prompt })
 }
 
 fn new_save_directory(root: &Path, stamp: &str) -> io::Result<PathBuf> {
@@ -113,7 +107,8 @@ mod tests {
             },
         );
 
-        let saved = save(&screenshot, &document, &temp.0.join("out")).unwrap();
+        let annotated = render(&screenshot, &document);
+        let saved = save(&annotated, &document, &temp.0.join("out")).unwrap();
 
         let mut files: Vec<_> = fs::read_dir(&saved.directory)
             .unwrap()

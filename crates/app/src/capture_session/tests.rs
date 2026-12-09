@@ -3,6 +3,7 @@ use scattershot_core::{Point, Size};
 
 use super::{CaptureDisplay, Session, editor_window_size};
 use crate::capture::{Capture, CaptureError, DisplayCapture};
+use crate::config::EditorSettings;
 use crate::crop::CropOutcome;
 use crate::screenshot::Screenshot;
 
@@ -29,7 +30,7 @@ fn screenshot() -> Screenshot {
 
 #[test]
 fn capture_session_ignores_reentry_until_crop_finishes_but_not_while_editors_are_open() {
-    let mut session = Session::new(".scattershot".into());
+    let mut session = Session::new(EditorSettings::for_test(std::env::temp_dir()));
     session.start(frozen_screen).unwrap();
     session
         .start(|| panic!("an active overlay must not be recaptured"))

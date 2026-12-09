@@ -13,6 +13,7 @@ use image::RgbaImage;
 use scattershot_core::{LayerKind, Point, Rect, Size, Spec};
 
 use crate::capture::{Capture, DisplayCapture, WindowFrame};
+use crate::config::EditorSettings;
 use crate::crop::{Crop, CropOutcome};
 use crate::editor::Editor;
 use crate::screenshot::Screenshot;
@@ -361,7 +362,7 @@ fn editor(name: &str) -> Harness<'static, Editor> {
     let image = load(name);
     let image_px = vec2(image.width as f32, image.height as f32);
     let (size, _, _) = capture_session::editor_window_size(image_px, SCALE, LAPTOP_SCREEN);
-    let editor = Editor::new(image, asset_dir());
+    let editor = Editor::new(image, EditorSettings::for_test(asset_dir()));
     // The harness wraps the editor UI in an 8-point margin on every side.
     let mut harness = builder(size + Vec2::splat(2.0 * HARNESS_MARGIN))
         .build_ui_state(|ui, editor: &mut Editor| editor.ui(ui), editor);

@@ -1,0 +1,98 @@
+use super::*;
+
+fn file() -> ConfigFile {
+    ConfigFile::new(PathBuf::from("/home/test-user"))
+}
+
+#[test]
+fn omitted_settings_preserve_the_standard_shortcuts_and_use_a_home_relative_save_root() {
+    let config = file().parse("").unwrap();
+    assert_eq!(config.capture, vec![DEFAULT_HOTKEY.parse().unwrap()]);
+    assert!(!config.take_over_macos_shortcuts);
+    assert_eq!(config.editor.keys.arrow, Key::A);
+    assert_eq!(config.editor.keys.guides, Key::G);
+    assert!(!config.editor.save.auto);
+    assert_eq!(
+        config.editor.save.directory,
+        Path::new("/home/test-user/Pictures/Scattershot"),
+    );
+}
+
+#[test]
+fn capture_accepts_a_single_hotkey_or_a_list() {
+    let config = file()
+        .parse("[shortcuts]\ncapture = 'cmd+shift+4'")
+        .unwrap();
+    assert_eq!(config.capture, vec!["cmd+shift+4".parse().unwrap()]);
+    let config = file()
+        .parse("[shortcuts]\ncapture = ['cmd+shift+4', 'ctrl+alt+x']")
+        .unwrap();
+    assert_eq!(
+        config.capture,
+        vec![
+            "cmd+shift+4".parse().unwrap(),
+            "ctrl+alt+x".parse().unwrap()
+        ],
+    );
+}
+
+#[test]
+fn invalid_settings_name_the_file_line_and_problem() {
+    for (text, line, parts) in [
+        ("[shortcuts]\ncaputre = 'x'", 2, &["caputre"][..]),
+        ("[shortcuts.editor]\narrow = 'v'", 2, &["arrow", "select"]),
+        (
+            "[shortcuts.editor]\narrow = 'cmd+a'",
+            2,
+            &["arrow", "cmd+a"],
+        ),
+        (
+            "[shortcuts.editor]\narrow = 'Escape'",
+            2,
+            &["Escape", "built-in"],
+        ),
+        (
+            "[shortcuts]\ncapture = [\n  'no-such-key',\n]",
+            3,
+            &["no-such-key"],
+        ),
+    ] {
+        let error = file().parse(text).unwrap_err();
+        assert!(
+            error.starts_with(&format!(
+                "/home/test-user/.scattershot/config.toml:{line}: "
+            )),
+            "{error}"
+        );
+        assert_eq!(error.lines().count(), 1);
+        for part in parts {
+            assert!(error.contains(part), "{error}");
+        }
+    }
+}
+
+#[test]
+fn save_directory_expands_home_and_resolves_relative_to_the_config() {
+    for (directory, expected) in [
+        ("~/shots", "/home/test-user/shots"),
+        ("shots", "/home/test-user/.scattershot/shots"),
+        ("/tmp/shots", "/tmp/shots"),
+    ] {
+        let config = file()
+            .parse(&format!("[save]\nauto = true\ndirectory = '{directory}'"))
+            .unwrap();
+        assert!(config.editor.save.auto);
+        assert_eq!(config.editor.save.directory, Path::new(expected));
+    }
+}
+
+#[test]
+fn explicit_output_directory_overrides_configuration_without_disabling_auto_save() {
+    let mut config = file()
+        .parse("[save]\nauto = true\ndirectory = 'shots'")
+        .unwrap();
+    let out = PathBuf::from("explicit");
+    config.editor.override_output(Some(&out));
+    assert_eq!(config.editor.save.directory, out);
+    assert!(config.editor.save.auto);
+}

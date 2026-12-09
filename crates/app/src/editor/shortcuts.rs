@@ -12,7 +12,13 @@ pub(super) const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMA
 const COPY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::C);
 const PASTE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::V);
 const FIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0);
-const GUIDES: Key = Key::G;
+
+pub(crate) fn is_reserved_shortcut(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Delete | Key::Backspace | Key::Escape | Key::Enter | Key::Tab
+    )
+}
 
 /// Runs before any widget sees the frame's keys, so Copy and Save can finish
 /// an open text entry and Cmd+Enter is not handled by the text widget.
@@ -82,15 +88,28 @@ pub(super) fn handle(editor: &mut Editor, ui: &Ui) {
         }
     }
 
-    if ui.input_mut(|input| input.consume_key(Modifiers::NONE, GUIDES)) {
+    if consume_unmodified_key(ui, editor.keys.guides) {
         editor.toggle_smart_guides();
     }
 
     for tool in Tool::ALL {
-        if ui.input_mut(|input| input.consume_key(Modifiers::NONE, tool.key())) {
+        if consume_unmodified_key(ui, tool.shortcut(editor.keys)) {
             editor.set_tool(tool);
         }
     }
+}
+
+fn consume_unmodified_key(ui: &Ui, key: Key) -> bool {
+    ui.input_mut(|input| {
+        let Some(index) = input.events.iter().position(|event| {
+            matches!(event, Event::Key { key: event_key, pressed: true, modifiers, .. }
+                if *event_key == key && modifiers.is_none())
+        }) else {
+            return false;
+        };
+        input.events.remove(index);
+        true
+    })
 }
 
 fn consume_clipboard_shortcut(

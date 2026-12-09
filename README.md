@@ -55,7 +55,28 @@ Pink lines line things up and make the gaps match. Hold **⌘** to make the guid
 | `G` | Smart guides on or off |
 | `⌘C` / `⌘V` | Copy picked layers / paste layers |
 | `⌘↵` | Copy picture and prompt; `⌘C` with nothing picked does same |
-| `⌘S` | Save files in `.scattershot/<timestamp>/` |
+| `⌘S` | Save files in `~/Pictures/Scattershot/<timestamp>/` by default |
+
+## CHANGE THE SETTINGS
+
+Make `~/.scattershot/config.toml` to use Scattershot instead of the Mac screenshot tool on **⌘⇧4**:
+
+```toml
+[shortcuts]
+capture = "cmd+shift+4"
+take_over_macos_shortcuts = true
+
+[shortcuts.editor]
+arrow = "b"
+
+[save]
+auto = false
+directory = "~/Pictures/Scattershot"
+```
+
+Use a list for more than one capture shortcut. The daemon reloads the file while it runs; new editors get the new keys and save settings. Stop the daemon and **⌘⇧4** goes back to macOS.
+
+Copy keeps the capture in memory by default. Set `auto = true` to also write the PNG and prompt when you copy. **⌘S** always saves. Relative save directories start in `~/.scattershot/`, not wherever you launched the app. Use `--out` to pick a different folder for one run.
 
 ## WHAT THE AGENT GETS
 

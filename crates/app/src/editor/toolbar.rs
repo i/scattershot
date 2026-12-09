@@ -151,7 +151,7 @@ pub(super) fn show(editor: &mut Editor, ui: &mut Ui) {
 }
 
 fn show_tool(editor: &mut Editor, ui: &mut Ui, tool: Tool) {
-    if tool_button(ui, tool, editor.tool == tool).clicked() {
+    if tool_button(ui, tool, tool.shortcut(editor.keys), editor.tool == tool).clicked() {
         editor.set_tool(tool);
     }
 }
@@ -228,7 +228,7 @@ fn button(ui: &mut Ui, width: f32, role: Role, label: &str, selected: Option<boo
     response
 }
 
-fn tool_button(ui: &mut Ui, tool: Tool, selected: bool) -> Response {
+fn tool_button(ui: &mut Ui, tool: Tool, key: egui::Key, selected: bool) -> Response {
     let response = button(ui, CELL_SIZE, Role::Button, tool.label(), Some(selected));
     let center = response.rect.center();
     let (glyph, second) = match tool {
@@ -246,7 +246,7 @@ fn tool_button(ui: &mut Ui, tool: Tool, selected: bool) -> Response {
     } else {
         paint_icon(ui, center, glyph, icon_font(17.0, false));
     }
-    let key = tool.key().name();
+    let key = key.name();
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_keyboard_shortcut(key);
     });

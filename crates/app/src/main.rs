@@ -2,6 +2,7 @@ mod capture;
 mod capture_session;
 mod cli;
 mod clipboard;
+mod config;
 mod crop;
 mod daemon;
 mod editor;
@@ -17,6 +18,7 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use crate::cli::{Cli, Command};
+use crate::config::{ConfigFile, EditorSettings};
 use crate::editor::Editor;
 use crate::screenshot::Screenshot;
 
@@ -24,12 +26,18 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Edit { image, out } => edit(&image, out),
-        Command::Capture { out } => report(capture_session::run(out)),
+        Command::Capture { out } => report(editor_settings(out).and_then(capture_session::run)),
         Command::Daemon { hotkey, out } => report(daemon::run(hotkey, out)),
     }
 }
 
-fn edit(image: &Path, out: PathBuf) -> ExitCode {
+fn editor_settings(out: Option<PathBuf>) -> Result<EditorSettings, String> {
+    let mut settings = ConfigFile::for_user()?.load_or_default().editor;
+    settings.override_output(out.as_deref());
+    Ok(settings)
+}
+
+fn edit(image: &Path, out: Option<PathBuf>) -> ExitCode {
     let screenshot = match Screenshot::load(image) {
         Ok(screenshot) => screenshot,
         Err(error) => {
@@ -37,10 +45,14 @@ fn edit(image: &Path, out: PathBuf) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    report(open_editor(screenshot, out))
+    report(
+        editor_settings(out).and_then(|settings| {
+            open_editor(screenshot, settings).map_err(|error| error.to_string())
+        }),
+    )
 }
 
-fn open_editor(screenshot: Screenshot, out: PathBuf) -> eframe::Result {
+fn open_editor(screenshot: Screenshot, settings: EditorSettings) -> eframe::Result {
     let title = format!("Scattershot - {}", screenshot.name);
     let options = eframe::NativeOptions {
         viewport: capture_session::file_editor_viewport(&title, &screenshot),
@@ -52,7 +64,7 @@ fn open_editor(screenshot: Screenshot, out: PathBuf) -> eframe::Result {
         Box::new(move |creation| {
             capture_session::configure_context(&creation.egui_ctx);
             Ok(Box::new(EditorApp {
-                editor: Editor::new(screenshot, out),
+                editor: Editor::new(screenshot, settings),
             }))
         }),
     )

@@ -3,8 +3,6 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use global_hotkey::hotkey::HotKey;
 
-const DEFAULT_HOTKEY: &str = "cmdorctrl+shift+2";
-
 #[derive(Parser)]
 #[command(version, about = "Annotate screenshots for coding agents")]
 pub struct Cli {
@@ -19,42 +17,57 @@ pub enum Command {
         /// The screenshot to annotate.
         image: PathBuf,
 
-        /// Where Save writes. Each save gets its own timestamped folder inside.
-        #[arg(long, default_value = ".scattershot")]
-        out: PathBuf,
+        /// Override the save directory from ~/.scattershot/config.toml.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 
     /// Freeze the displays and select a screenshot.
     Capture {
-        /// Where Save writes. Each save gets its own timestamped folder inside.
-        #[arg(long, default_value = ".scattershot")]
-        out: PathBuf,
+        /// Override the save directory from ~/.scattershot/config.toml.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 
-    /// Listen for a global shortcut that starts a screenshot capture.
+    /// Listen for capture shortcuts from ~/.scattershot/config.toml.
     Daemon {
-        /// Global shortcut for starting a capture.
-        #[arg(long, default_value = DEFAULT_HOTKEY)]
-        hotkey: HotKey,
+        /// Override the configured capture shortcut(s).
+        #[arg(long)]
+        hotkey: Option<HotKey>,
 
-        /// Where Save writes. Each save gets its own timestamped folder inside.
-        #[arg(long, default_value = ".scattershot")]
-        out: PathBuf,
+        /// Override the save directory from ~/.scattershot/config.toml.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use global_hotkey::hotkey::{CMD_OR_CTRL, Code, Modifiers};
+    use global_hotkey::hotkey::{Code, Modifiers};
 
     #[test]
-    fn daemon_defaults_to_platform_shortcut() {
-        let cli = Cli::try_parse_from(["scattershot", "daemon"]).unwrap();
-        let Command::Daemon { hotkey, .. } = cli.command else {
+    fn only_an_explicit_daemon_hotkey_overrides_configuration() {
+        let Command::Daemon { hotkey, .. } = Cli::try_parse_from(["scattershot", "daemon"])
+            .unwrap()
+            .command
+        else {
             panic!("expected the daemon command");
         };
-        assert!(hotkey.matches(CMD_OR_CTRL | Modifiers::SHIFT, Code::Digit2));
+        assert!(hotkey.is_none());
+
+        let Command::Daemon { hotkey, .. } =
+            Cli::try_parse_from(["scattershot", "daemon", "--hotkey", "cmd+shift+4"])
+                .unwrap()
+                .command
+        else {
+            panic!("expected the daemon command");
+        };
+        assert!(
+            hotkey
+                .unwrap()
+                .matches(Modifiers::META | Modifiers::SHIFT, Code::Digit4)
+        );
     }
 
     #[test]

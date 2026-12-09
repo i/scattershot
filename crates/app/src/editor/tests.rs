@@ -1,5 +1,6 @@
 mod guides;
 mod layers;
+mod saving;
 mod selection;
 mod toolbar;
 
@@ -14,6 +15,7 @@ use scattershot_core::{Layer, LayerId, LayerKind, Point, Rect, Shape};
 
 use super::detection::DetectedLayers;
 use super::{Detection, Editor, Selection};
+use crate::config::EditorSettings;
 use crate::screenshot::Screenshot;
 
 fn harness() -> Harness<'static, Editor> {
@@ -25,6 +27,18 @@ fn harness_with_layers(layers: Vec<Layer>) -> Harness<'static, Editor> {
 }
 
 fn harness_with_detection(layers: Vec<Layer>, notice: Option<&str>) -> Harness<'static, Editor> {
+    harness_with_settings(
+        layers,
+        notice,
+        EditorSettings::for_test(std::env::temp_dir()),
+    )
+}
+
+fn harness_with_settings(
+    layers: Vec<Layer>,
+    notice: Option<&str>,
+    settings: EditorSettings,
+) -> Harness<'static, Editor> {
     let (width, height) = (400, 200);
     let screenshot = Screenshot {
         name: "fixture".into(),
@@ -32,7 +46,7 @@ fn harness_with_detection(layers: Vec<Layer>, notice: Option<&str>) -> Harness<'
         height,
         rgba: vec![255; (width * height * 4) as usize],
     };
-    let mut editor = Editor::new(screenshot, std::env::temp_dir());
+    let mut editor = Editor::new(screenshot, settings);
     let (sender, receiver) = mpsc::channel();
     assert!(
         sender

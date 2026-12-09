@@ -1,5 +1,7 @@
 use egui::{CursorIcon, Key};
 
+use crate::config::EditorKeys;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tool {
     Select,
@@ -34,15 +36,15 @@ impl Tool {
         }
     }
 
-    pub fn key(self) -> Key {
+    pub fn shortcut(self, keys: EditorKeys) -> Key {
         match self {
-            Tool::Select => Key::V,
-            Tool::Text => Key::T,
-            Tool::Arrow => Key::A,
-            Tool::Outline => Key::R,
-            Tool::Filled => Key::F,
-            Tool::Draw => Key::D,
-            Tool::Layers => Key::L,
+            Tool::Select => keys.select,
+            Tool::Text => keys.text,
+            Tool::Arrow => keys.arrow,
+            Tool::Outline => keys.rectangle,
+            Tool::Filled => keys.filled,
+            Tool::Draw => keys.draw,
+            Tool::Layers => keys.layers,
         }
     }
 

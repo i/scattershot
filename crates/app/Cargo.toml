@@ -16,11 +16,17 @@ egui-phosphor.workspace = true
 global-hotkey.workspace = true
 image.workspace = true
 jiff.workspace = true
+serde.workspace = true
+toml.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.4"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 arboard.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+plist = "1"
 # eframe doesn't re-export winit's platform extensions.
 winit = { version = "0.30", default-features = false }
 block2 = "0.6"

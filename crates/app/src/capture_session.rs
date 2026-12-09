@@ -12,13 +12,13 @@ mod platform;
 mod tests;
 
 use std::io::Write;
-use std::path::PathBuf;
 
 use egui::{Context, Pos2, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, vec2};
 use scattershot_core::{Document, Point};
 
 use crate::capture::{self, Capture, CaptureError};
 use crate::clipboard::SystemClipboard;
+use crate::config::{EditorSettings, SaveSettings};
 use crate::crop::CropOutcome;
 use crate::editor::{self, Editor};
 use crate::export;
@@ -26,7 +26,7 @@ use crate::screenshot::Screenshot;
 
 use overlay::{Overlay, repaint_hidden_root};
 
-pub fn run(out: PathBuf) -> Result<(), String> {
+pub fn run(settings: EditorSettings) -> Result<(), String> {
     let capture = capture::grab().map_err(|error| error.to_string())?;
     let mut result = Ok(());
     eframe::run_native(
@@ -36,7 +36,7 @@ pub fn run(out: PathBuf) -> Result<(), String> {
             configure_context(&creation.egui_ctx);
             Ok(Box::new(OneShot {
                 initial_capture: Some(capture),
-                session: Session::new(out),
+                session: Session::new(settings),
                 result: &mut result,
             }))
         }),
@@ -170,20 +170,24 @@ impl eframe::App for OneShot<'_> {
 pub(crate) struct Session {
     overlay: Option<Overlay>,
     editors: Vec<EditorWindow>,
-    save_root: PathBuf,
+    settings: EditorSettings,
     next_editor: u64,
     regular_policy: bool,
 }
 
 impl Session {
-    pub(crate) fn new(save_root: PathBuf) -> Self {
+    pub(crate) fn new(settings: EditorSettings) -> Self {
         Self {
             overlay: None,
             editors: Vec::new(),
-            save_root,
+            settings,
             next_editor: 0,
             regular_policy: false,
         }
+    }
+
+    pub(crate) fn update_settings(&mut self, settings: EditorSettings) {
+        self.settings = settings;
     }
 
     pub(crate) fn start(
@@ -235,12 +239,12 @@ impl Session {
                 self.editors.push(EditorWindow::new(
                     id,
                     screenshot,
-                    self.save_root.clone(),
+                    self.settings.clone(),
                     display,
                 ));
                 Ok(())
             }
-            CropOutcome::Copy(screenshot) => copy(&screenshot),
+            CropOutcome::Copy(screenshot) => copy(&screenshot, &self.settings.save),
             CropOutcome::Cancel => Ok(()),
         }
     }
@@ -264,7 +268,7 @@ impl EditorWindow {
     fn new(
         id: ViewportId,
         screenshot: Screenshot,
-        save_root: PathBuf,
+        settings: EditorSettings,
         display: CaptureDisplay,
     ) -> Self {
         let viewport = editor_viewport(
@@ -275,7 +279,7 @@ impl EditorWindow {
         Self {
             id,
             viewport,
-            editor: Editor::new(screenshot, save_root),
+            editor: Editor::new(screenshot, settings),
         }
     }
 
@@ -291,10 +295,23 @@ impl EditorWindow {
     }
 }
 
-fn copy(screenshot: &Screenshot) -> Result<(), String> {
+fn copy(screenshot: &Screenshot, save: &SaveSettings) -> Result<(), String> {
     let document = Document::new(screenshot.width, screenshot.height);
     let annotated = export::render(screenshot, &document);
-    let prompt = export::copy_prompt(&document);
+    let saved = save
+        .auto
+        .then(|| export::save(&annotated, &document, &save.directory));
+    let prompt = match saved {
+        Some(Ok(saved)) => {
+            eprintln!("scattershot: Saved to {}", saved.directory.display());
+            saved.prompt
+        }
+        Some(Err(error)) => {
+            eprintln!("scattershot: Save failed: {error}");
+            export::copy_prompt(&document)
+        }
+        None => export::copy_prompt(&document),
+    };
     let printed = writeln!(std::io::stdout().lock(), "{prompt}");
     SystemClipboard::new()
         .and_then(|mut clipboard| clipboard.copy(&annotated, &prompt))

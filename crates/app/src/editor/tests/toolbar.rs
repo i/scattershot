@@ -1,12 +1,17 @@
+use std::sync::mpsc;
+
 use egui::accesskit::{Role, Toggled};
-use egui::{Shape, vec2};
+use egui::{Key, Shape, vec2};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
-use super::{drag, harness, screen};
+use super::{drag, harness, harness_with_settings, screen};
+use crate::config::EditorSettings;
+use crate::editor::Detection;
+use crate::editor::detection::DetectedLayers;
 use crate::editor::tool::{ShapeKind, Tool};
 
 #[test]
-fn toolbar_tool_icons_select_their_tool_and_paint_the_key_on_the_button() {
+fn clicking_each_toolbar_tool_selects_it() {
     let mut harness = harness();
     for tool in Tool::ALL {
         let button = harness.get_by_role_and_label(Role::Button, tool.label());
@@ -16,16 +21,50 @@ fn toolbar_tool_icons_select_their_tool_and_paint_the_key_on_the_button() {
 
         let button = harness.get_by_role_and_label(Role::Button, tool.label());
         assert_eq!(button.accesskit_node().toggled(), Some(Toggled::True));
-        assert!(
-            harness.output().shapes.iter().any(|clipped| {
-                matches!(&clipped.shape, Shape::Text(text)
-                if button.rect().contains(text.pos) && text.galley.text() == tool.key().name())
-            }),
-            "missing {} key on the {} button",
-            tool.key().name(),
-            tool.label()
-        );
     }
+}
+
+#[test]
+fn remapped_keys_drive_the_editor_and_appear_on_the_toolbar() {
+    let mut settings = EditorSettings::for_test(std::env::temp_dir());
+    settings.keys.arrow = Key::Q;
+    settings.keys.guides = Key::J;
+    settings.keys.layers = Key::K;
+    let mut harness = harness_with_settings(Vec::new(), None, settings);
+
+    harness.key_press(Key::A);
+    harness.run();
+    assert_eq!(harness.state().tool, Tool::Layers);
+    harness.key_press(Key::Q);
+    harness.run();
+    assert_eq!(harness.state().tool, Tool::Arrow);
+    let button = harness.get_by_role_and_label(Role::Button, "Arrow");
+    assert!(harness.output().shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, Shape::Text(text)
+            if button.rect().contains(text.pos) && text.galley.text() == "Q")
+    }));
+
+    harness.key_press(Key::G);
+    harness.run();
+    assert!(harness.state().smart_guides);
+    harness.key_press(Key::J);
+    harness.run();
+    assert!(!harness.state().smart_guides);
+
+    let (send, receive) = mpsc::channel();
+    harness.state_mut().detection = Detection::Finding(receive);
+    assert!(
+        send.send(DetectedLayers {
+            layers: Vec::new(),
+            notice: None
+        })
+        .is_ok()
+    );
+    harness.run();
+    assert_eq!(
+        harness.state().status,
+        "Found 0 layers. Press K to edit the screenshot."
+    );
 }
 
 #[test]
@@ -46,7 +85,7 @@ fn toolbar_tools_and_stroke_sizes_share_square_cells_with_inset_keys() {
         assert_eq!(cell.size(), size_cell.size(), "{tool:?} differs from M");
         assert_eq!(cell.center().y, size_cell.center().y, "{tool:?} is off-row");
 
-        let key = tool.key().name();
+        let key = tool.shortcut(harness.state().keys).name();
         let key_bounds = harness.output().shapes.iter().find_map(|clipped| {
             let Shape::Text(text) = &clipped.shape else {
                 return None;

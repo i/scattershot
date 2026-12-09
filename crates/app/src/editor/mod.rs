@@ -28,7 +28,6 @@ pub(crate) use self::theme::install_fonts;
 
 pub(crate) use self::view::{FIT_MARGIN, fit_ratio};
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{
@@ -47,7 +46,10 @@ use self::text_entry::TextEntry;
 use self::tool::{ShapeKind, Tool};
 use self::view::Viewport;
 use crate::clipboard::SystemClipboard;
+use crate::config::{EditorKeys, EditorSettings, SaveSettings};
 use crate::screenshot::Screenshot;
+
+pub(crate) use self::shortcuts::is_reserved_shortcut;
 
 const HEADER_HEIGHT: f32 = if cfg!(target_os = "macos") { 28.0 } else { 0.0 };
 
@@ -76,7 +78,8 @@ pub struct Editor {
     detection: Detection,
     document: Document,
     history: History,
-    save_root: PathBuf,
+    save: SaveSettings,
+    keys: EditorKeys,
     tool: Tool,
     shape_kind: ShapeKind,
     /// What the next mark is drawn with.
@@ -91,14 +94,16 @@ pub struct Editor {
     layer_preview: LayerPreview,
     sprites: Sprites,
     clipboard: Option<SystemClipboard>,
+    #[cfg(test)]
+    copied_prompt: Option<String>,
     status: String,
     /// Whether moving or resizing a layer snaps to its neighbours and shows
-    /// the guide lines it snapped to. G toggles it.
+    /// the guide lines it snapped to.
     smart_guides: bool,
 }
 
 impl Editor {
-    pub fn new(screenshot: Screenshot, save_root: PathBuf) -> Self {
+    pub fn new(screenshot: Screenshot, settings: EditorSettings) -> Self {
         let document = Document::new(screenshot.width, screenshot.height);
         let default_size = Style::default_size(document.size());
         let viewport = Viewport::new(document.size());
@@ -107,7 +112,8 @@ impl Editor {
             detection: Detection::NotStarted,
             document,
             history: History::default(),
-            save_root,
+            save: settings.save,
+            keys: settings.keys,
             tool: Tool::Layers,
             shape_kind: ShapeKind::default(),
             style: Style {
@@ -124,6 +130,8 @@ impl Editor {
             layer_preview: LayerPreview::default(),
             sprites: Sprites::default(),
             clipboard: None,
+            #[cfg(test)]
+            copied_prompt: None,
             status: String::new(),
             smart_guides: true,
         }
@@ -131,10 +139,13 @@ impl Editor {
 
     pub fn ui(&mut self, ui: &mut Ui) {
         let layer_hint = (self.tool == Tool::Layers).then_some(layers::HINT);
-        if let Some(status) =
-            self.detection
-                .poll(ui.ctx(), &self.screenshot, &mut self.document, layer_hint)
-        {
+        if let Some(status) = self.detection.poll(
+            ui.ctx(),
+            &self.screenshot,
+            &mut self.document,
+            layer_hint,
+            self.keys.layers,
+        ) {
             self.status = status;
         }
         shortcuts::handle(self, ui);
