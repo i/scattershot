@@ -86,3 +86,9 @@ fn a_wide_image_on_a_narrow_screen_wraps_without_opening_a_tall_window() {
     );
     assert!((zoom - 0.156).abs() < 0.0001);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_macos_screenshot_sound_loads() {
+    assert!(super::platform::CaptureSound::load().is_some());
+}

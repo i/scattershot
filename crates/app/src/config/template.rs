@@ -2,8 +2,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 
 use super::{
-    ConfigFile, DEFAULT_AUTO_SAVE, DEFAULT_HOTKEY, DEFAULT_SAVE_DIRECTORY, DEFAULT_TAKEOVER,
-    EditorKeys,
+    ConfigFile, DEFAULT_AUTO_SAVE, DEFAULT_CAPTURE_SOUND, DEFAULT_HOTKEY, DEFAULT_SAVE_DIRECTORY,
+    DEFAULT_TAKEOVER, EditorKeys,
 };
 
 pub(super) fn template() -> String {
@@ -40,6 +40,10 @@ pub(super) fn template() -> String {
 
 # Toggle snapping and alignment guides.
 # guides = "{guides}"
+
+[capture]
+# Play the macOS screenshot sound when a capture is kept.
+# sound = {DEFAULT_CAPTURE_SOUND}
 
 [save]
 # Save to disk on Copy, too. The Save command always writes files.

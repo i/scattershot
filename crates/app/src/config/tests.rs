@@ -32,6 +32,13 @@ fn omitted_settings_preserve_the_standard_shortcuts_and_use_a_home_relative_save
         config.editor.save.directory,
         Path::new("/home/test-user/Pictures/Scattershot"),
     );
+    assert!(config.editor.capture_sound);
+}
+
+#[test]
+fn the_capture_sound_can_be_turned_off() {
+    let config = file().parse("[capture]\nsound = false").unwrap();
+    assert!(!config.editor.capture_sound);
 }
 
 #[test]
@@ -133,6 +140,7 @@ fn the_template_parses_to_the_defaults_with_or_without_comments() {
     let values = toml::from_str::<toml::Table>(&uncommented).unwrap();
     assert_eq!(values["shortcuts"].as_table().unwrap().len(), 3);
     assert_eq!(values["shortcuts"]["editor"].as_table().unwrap().len(), 7);
+    assert_eq!(values["capture"].as_table().unwrap().len(), 1);
     assert_eq!(values["save"].as_table().unwrap().len(), 2);
     assert_eq!(file.parse(&uncommented).unwrap(), defaults);
 }

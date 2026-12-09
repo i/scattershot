@@ -15,6 +15,7 @@ use crate::editor::is_reserved_shortcut;
 #[serde(default, deny_unknown_fields)]
 struct RawConfig {
     shortcuts: RawShortcuts,
+    capture: RawCapture,
     save: RawSave,
 }
 
@@ -74,6 +75,12 @@ struct RawEditor {
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+struct RawCapture {
+    sound: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 struct RawSave {
     auto: Option<bool>,
     directory: Option<Spanned<PathBuf>>,
@@ -112,6 +119,9 @@ impl ConfigFile {
             config.take_over_macos_shortcuts = take_over;
         }
         shortcuts.editor.apply(&mut config.editor.keys, &error)?;
+        if let Some(sound) = raw.capture.sound {
+            config.editor.capture_sound = sound;
+        }
         if let Some(auto) = raw.save.auto {
             config.editor.save.auto = auto;
         }

@@ -173,6 +173,8 @@ pub(crate) struct Session {
     settings: EditorSettings,
     next_editor: u64,
     regular_policy: bool,
+    /// Loaded at the first capture that plays it.
+    capture_sound: Option<platform::CaptureSound>,
 }
 
 impl Session {
@@ -183,6 +185,7 @@ impl Session {
             settings,
             next_editor: 0,
             regular_policy: false,
+            capture_sound: None,
         }
     }
 
@@ -232,6 +235,9 @@ impl Session {
 
     fn finish(&mut self, outcome: CropOutcome, display: CaptureDisplay) -> Result<(), String> {
         self.overlay = None;
+        if !matches!(outcome, CropOutcome::Cancel) && self.settings.capture_sound {
+            self.play_capture_sound();
+        }
         match outcome {
             CropOutcome::Edit(screenshot) => {
                 let id = ViewportId::from_hash_of(("scattershot-editor", self.next_editor));
@@ -246,6 +252,15 @@ impl Session {
             }
             CropOutcome::Copy(screenshot) => copy(&screenshot, &self.settings.save),
             CropOutcome::Cancel => Ok(()),
+        }
+    }
+
+    fn play_capture_sound(&mut self) {
+        if self.capture_sound.is_none() {
+            self.capture_sound = platform::CaptureSound::load();
+        }
+        if let Some(sound) = &self.capture_sound {
+            sound.play();
         }
     }
 

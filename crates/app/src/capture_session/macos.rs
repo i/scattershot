@@ -1,12 +1,13 @@
 use egui::{CursorIcon, pos2, vec2};
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly, available};
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, available};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
     NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSCursor, NSScreen,
-    NSScreenSaverWindowLevel, NSUserInterfaceItemIdentification, NSVisualEffectBlendingMode,
-    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
-    NSWindowAnimationBehavior, NSWindowButton, NSWindowCollectionBehavior, NSWindowOrderingMode,
+    NSScreenSaverWindowLevel, NSSound, NSUserInterfaceItemIdentification,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
+    NSWindow, NSWindowAnimationBehavior, NSWindowButton, NSWindowCollectionBehavior,
+    NSWindowOrderingMode,
 };
 use objc2_foundation::{NSString, ns_string};
 use scattershot_core::Point;
@@ -179,4 +180,24 @@ pub(super) fn set_cursor(icon: CursorIcon) {
         _ => NSCursor::arrowCursor(),
     };
     cursor.set();
+}
+
+/// The sound macOS plays for its own screenshots.
+pub(super) struct CaptureSound(Retained<NSSound>);
+
+impl CaptureSound {
+    /// `None` when this macOS does not ship the sound file.
+    pub(super) fn load() -> Option<Self> {
+        let path = ns_string!(
+            "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif"
+        );
+        let sound = NSSound::initWithContentsOfFile_byReference(NSSound::alloc(), path, true)?;
+        Some(Self(sound))
+    }
+
+    pub(super) fn play(&self) {
+        // Restart it, so captures in quick succession each make a sound.
+        self.0.stop();
+        self.0.play();
+    }
 }

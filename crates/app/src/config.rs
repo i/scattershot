@@ -26,6 +26,8 @@ const DEFAULT_AUTO_SAVE: bool = false;
 
 const DEFAULT_TAKEOVER: bool = false;
 
+const DEFAULT_CAPTURE_SOUND: bool = true;
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Config {
     pub(crate) capture: Vec<HotKey>,
@@ -37,6 +39,9 @@ pub(crate) struct Config {
 pub(crate) struct EditorSettings {
     pub(crate) keys: EditorKeys,
     pub(crate) save: SaveSettings,
+    /// Play macOS's screenshot sound when a crop is kept. The capture
+    /// session reads it; the editor does not.
+    pub(crate) capture_sound: bool,
 }
 
 impl EditorSettings {
@@ -48,6 +53,7 @@ impl EditorSettings {
                 directory,
                 auto: false,
             },
+            capture_sound: false,
         }
     }
 
@@ -129,6 +135,7 @@ impl ConfigFile {
                     directory: self.save_directory(Path::new(DEFAULT_SAVE_DIRECTORY)),
                     auto: DEFAULT_AUTO_SAVE,
                 },
+                capture_sound: DEFAULT_CAPTURE_SOUND,
             },
         }
     }

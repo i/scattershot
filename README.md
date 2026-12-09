@@ -75,6 +75,13 @@ take_over_macos_shortcuts = true
 
 The app reloads on edit. Quit it (`killall scattershot`) and **⌘⇧4** goes back to macOS. Copy keeps the capture in memory unless you set `auto = true`; **⌘S** always saves. Relative save paths start in your home folder.
 
+Scattershot plays the Mac screenshot sound when you keep a capture. To turn it off:
+
+```toml
+[capture]
+sound = false
+```
+
 ## WHAT THE AGENT GETS
 
 Press **⌘↵** for the before, the after, and the words. Paste into your agent. No files unless you save.

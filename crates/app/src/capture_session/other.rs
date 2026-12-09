@@ -29,3 +29,13 @@ pub(super) fn set_regular_policy(_regular: bool) -> Result<(), String> {
 }
 
 pub(super) fn set_cursor(_icon: egui::CursorIcon) {}
+
+pub(super) struct CaptureSound;
+
+impl CaptureSound {
+    pub(super) fn load() -> Option<Self> {
+        None
+    }
+
+    pub(super) fn play(&self) {}
+}
