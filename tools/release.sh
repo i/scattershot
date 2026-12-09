@@ -101,19 +101,20 @@ cask "scattershot" do
   desc "Screenshot annotator that turns UI touch-ups into instructions for coding agents"
   homepage "https://github.com/${repo}"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "Scattershot.app"
   binary "#{appdir}/Scattershot.app/Contents/MacOS/scattershot"
 
-  # Opening the app starts the background daemon, which also adds it as a
-  # login item and writes the default config file.
-  postflight do
-    system_command "/usr/bin/open", args: ["#{appdir}/Scattershot.app"]
+  # Homebrew quarantines what it downloads, and Gatekeeper moves a quarantined
+  # app that has no Apple Developer ID signature to the Trash.
+  postflight_steps do
+    run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Scattershot.app"]
   end
 
-  # SIGTERM lets the daemon give back any macOS screenshot shortcuts it took over.
-  uninstall signal: [["TERM", "sh.scattershot"]]
+  # Quitting lets the daemon give back any macOS screenshot shortcuts it took
+  # over; on upgrade, Homebrew opens the new version again afterwards.
+  uninstall quit: "sh.scattershot"
 
   zap trash: [
     "~/Library/Application Support/Scattershot",
@@ -121,8 +122,9 @@ cask "scattershot" do
   ]
 
   caveats <<~EOS
-    Scattershot runs in the background and starts at login. Press Cmd+Shift+2 to capture.
-    Run "scattershot config" to change the shortcut and other settings.
+    Run "open -a Scattershot" once to start it. It runs in the background and
+    starts at every login. Press Cmd+Shift+2 to capture, and run
+    "scattershot config" to change the shortcut and other settings.
   EOS
 end
 EOF

@@ -12,13 +12,14 @@ Mac only for now (Apple silicon and Intel, macOS 14 or newer). It comes prebuilt
 export HOMEBREW_GITHUB_API_TOKEN="$(gh auth token)"   # put this in your shell profile
 brew tap i/tap git@github.com:i/homebrew-tap.git
 brew install --cask i/tap/scattershot
+open -a Scattershot
 ```
 
 That puts **Scattershot.app** in Applications and starts it. It runs in the background (no Dock icon) and starts again at every login. You can turn that off in **System Settings → General → Login Items**.
 
 The first time it starts, macOS asks for Screen Recording permission. Turn on **Scattershot** in **System Settings → Privacy & Security → Screen Recording**, then quit it (`killall scattershot`) and open it again from Applications. You only do this once; upgrades keep the permission.
 
-To update: `brew upgrade --cask scattershot`.
+To update: `brew upgrade --cask scattershot`. Homebrew quits Scattershot and opens the new version.
 
 Messages and errors go to `~/Library/Logs/Scattershot.log`.
 

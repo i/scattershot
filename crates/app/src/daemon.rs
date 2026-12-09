@@ -2,6 +2,8 @@ mod watch;
 
 #[cfg(target_os = "macos")]
 mod macos_shortcuts;
+#[cfg(target_os = "macos")]
+mod quit_event;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,6 +47,8 @@ pub fn run(hotkey: Option<HotKey>, out: Option<PathBuf>) -> Result<(), String> {
             let ctx = &creation.egui_ctx;
             capture_session::configure_context(ctx);
             capture::request_permission();
+            #[cfg(target_os = "macos")]
+            quit_event::install();
             let mut bindings = Bindings::new(file.state_path())?;
             let (monitor, updates, mut config) = Monitor::start(file, ctx.clone())?;
             if let Some(hotkey) = overrides.hotkey {
