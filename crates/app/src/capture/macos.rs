@@ -2,6 +2,7 @@ mod pixels;
 mod window_list;
 
 use std::{
+    process::Command,
     sync::mpsc::{self, Receiver, RecvTimeoutError},
     time::Duration,
 };
@@ -23,6 +24,9 @@ use crate::screenshot::Screenshot;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
+const SCREEN_RECORDING_SETTINGS: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+
 struct PendingCapture {
     displays: Vec<PendingDisplay>,
     windows: Vec<DesktopWindow>,
@@ -36,7 +40,14 @@ struct PendingDisplay {
 
 pub fn grab() -> Result<Capture, CaptureError> {
     if !CGPreflightScreenCaptureAccess() {
+        // The request adds Scattershot to the Screen Recording list, but macOS
+        // prompts only once per program, and a daemon started by launchd has
+        // nowhere to show its error. Opening the setting makes every denied
+        // capture visible; the returned error still explains it in the log.
         CGRequestScreenCaptureAccess();
+        let _ = Command::new("/usr/bin/open")
+            .arg(SCREEN_RECORDING_SETTINGS)
+            .status();
         return Err(CaptureError::PermissionDenied);
     }
 
