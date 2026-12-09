@@ -1,6 +1,7 @@
 mod bounds;
 mod components;
 mod edges;
+mod enclosure;
 mod surfaces;
 
 use std::cmp::Reverse;
@@ -40,13 +41,18 @@ pub fn detect_layers(width: u32, height: u32, rgba: &[u8], text: &[TextLine]) ->
     if lines.len() < MAX_LAYERS {
         let image_area = width * height;
         let edges = edges::edge_map(width, height, rgba);
-        let outlines = components::outlines(width, &edges).filter_map(|outline| {
+        let outlines = components::outlines(width, &edges);
+        let outlines = outlines.iter().filter_map(|(outline, spans)| {
             let bounds = outline.bounds;
+            let not_backdrop = bounds.area() <= image_area / 2;
             // Sparse connected edges are often wires or shadows, not a filled
-            // region. Large candidates also need evidence on all four sides.
-            let has_body =
-                bounds.area() <= image_area / 2 && outline.edge_pixels * 8 >= bounds.area();
-            (has_body || surfaces::is_closed(bounds, width, &edges)).then_some(bounds)
+            // region. Large candidates also need evidence on all four sides,
+            // or, when round or slanted, an outline that walls off an inside.
+            let has_body = not_backdrop && outline.edge_pixels * 8 >= bounds.area();
+            (has_body
+                || surfaces::is_closed(bounds, width, &edges)
+                || not_backdrop && enclosure::encloses(spans))
+            .then_some(bounds)
         });
         let mut outlines: Vec<_> = outlines
             .chain(surfaces::surfaces(width, rgba))

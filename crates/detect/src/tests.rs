@@ -31,6 +31,18 @@ impl Screenshot {
         self.fill([left + 1, top + 1, right - 1, bottom - 1], fill);
     }
 
+    /// Fills every pixel whose center lies within `radius` of `center`.
+    fn disc(&mut self, (cx, cy): (u32, u32), radius: u32, color: [u8; 4]) {
+        for y in cy - radius..cy + radius {
+            for x in cx - radius..cx + radius {
+                let (dx, dy) = (x as f32 + 0.5 - cx as f32, y as f32 + 0.5 - cy as f32);
+                if dx * dx + dy * dy <= (radius * radius) as f32 {
+                    self.fill([x, y, x + 1, y + 1], color);
+                }
+            }
+        }
+    }
+
     fn detect(&self, text: &[TextLine]) -> Document {
         let mut document = Document::new(self.width, self.height);
         document.set_layers(detect_layers(self.width, self.height, &self.rgba, text));
@@ -210,4 +222,38 @@ fn a_thin_antialiased_wire_does_not_join_two_cards() {
     assert_eq!(find(layers, left).parent, None);
     assert_eq!(find(layers, right).parent, None);
     assert_eq!(layers.len(), 2, "{layers:?}");
+}
+
+#[test]
+fn a_round_button_is_selectable_down_to_its_center() {
+    // A record button: a dark-red halo around a red disc with a black dot,
+    // each too large for the edge-density test and with no straight side.
+    let mut shot = Screenshot::new(200, 200, [26, 27, 32, 255]);
+    let center = (100, 100);
+    shot.disc(center, 48, [80, 40, 40, 255]);
+    shot.disc(center, 40, [240, 90, 74, 255]);
+    shot.disc(center, 16, [24, 24, 28, 255]);
+
+    let document = shot.detect(&[]);
+    let layers = document.layers();
+    let halo = find(layers, [52, 52, 148, 148]);
+    let disc = find(layers, [60, 60, 140, 140]);
+    let dot = find(layers, [84, 84, 116, 116]);
+    assert_eq!(halo.parent, None);
+    assert_eq!(disc.parent, Some(halo.id));
+    assert_eq!(dot.parent, Some(disc.id));
+}
+
+#[test]
+fn an_open_arc_does_not_become_a_layer() {
+    // The top half of a large ring: it spans its whole bounding box like a
+    // circle does, but encloses nothing.
+    let mut shot = Screenshot::new(220, 220, [26, 27, 32, 255]);
+    let center = (110, 120);
+    shot.disc(center, 90, [205, 186, 232, 255]);
+    shot.disc(center, 87, [26, 27, 32, 255]);
+    shot.fill([0, 120, 220, 220], [26, 27, 32, 255]);
+
+    let document = shot.detect(&[]);
+    assert_eq!(document.layers(), [], "{:?}", document.layers());
 }
