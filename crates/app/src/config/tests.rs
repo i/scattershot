@@ -42,6 +42,18 @@ fn the_capture_sound_can_be_turned_off() {
 }
 
 #[test]
+fn copy_drag_defaults_to_command_and_can_be_option() {
+    assert_eq!(
+        file().parse("").unwrap().editor.keys.copy_drag,
+        CopyModifier::Command,
+    );
+    let config = file()
+        .parse("[shortcuts.editor]\ncopy_drag = 'option'")
+        .unwrap();
+    assert_eq!(config.editor.keys.copy_drag, CopyModifier::Option);
+}
+
+#[test]
 fn capture_accepts_a_single_hotkey_or_a_list() {
     let config = file()
         .parse("[shortcuts]\ncapture = 'cmd+shift+4'")
@@ -78,6 +90,11 @@ fn invalid_settings_name_the_file_line_and_problem() {
             "[shortcuts.editor]\narrow = 'Escape'",
             2,
             &["Escape", "built-in"],
+        ),
+        (
+            "[shortcuts.editor]\ncopy_drag = 'shift'",
+            2,
+            &["copy_drag", "shift", "\"option\""],
         ),
         (
             "[shortcuts]\ncapture = [\n  'no-such-key',\n]",
@@ -139,7 +156,7 @@ fn the_template_parses_to_the_defaults_with_or_without_comments() {
         .collect();
     let values = toml::from_str::<toml::Table>(&uncommented).unwrap();
     assert_eq!(values["shortcuts"].as_table().unwrap().len(), 3);
-    assert_eq!(values["shortcuts"]["editor"].as_table().unwrap().len(), 7);
+    assert_eq!(values["shortcuts"]["editor"].as_table().unwrap().len(), 8);
     assert_eq!(values["capture"].as_table().unwrap().len(), 1);
     assert_eq!(values["save"].as_table().unwrap().len(), 2);
     assert_eq!(file.parse(&uncommented).unwrap(), defaults);

@@ -1,17 +1,30 @@
 use egui::Modifiers;
 use scattershot_core::{Document, Layer, LayerEdit, LayerId, LayerKind, Point, Rect};
 
+use crate::config::CopyModifier;
+
 use super::gesture::{ActiveGesture, clamp_to_image};
 use super::layer_drag::LayerDrag;
 use super::text_entry::{EntryTarget, TextEntry};
 use super::{Editor, Selection};
 
-pub(super) const HINT: &str = "Drag to move or box-select · Shift to add · ⌘-drag or ⌘C/V to copy · Double-click text to edit · Delete to remove";
-
 pub(super) const OVERLAPPING_SELECTION: &str =
     "Cannot select layers that overlap: moving both would move some pixels twice.";
 
 impl Editor {
+    /// The Select tool's status-bar hint, naming the configured copy-drag
+    /// modifier.
+    pub(super) fn select_hint(&self) -> &'static str {
+        match self.keys.copy_drag {
+            CopyModifier::Command => {
+                "Drag to move or box-select · Shift to add · ⌘-drag or ⌘C/V to copy · Double-click text to edit · Delete to remove"
+            }
+            CopyModifier::Option => {
+                "Drag to move or box-select · Shift to add · ⌥-drag or ⌘C/V to copy · Double-click text to edit · Delete to remove"
+            }
+        }
+    }
+
     pub(super) fn selected_layers(&self) -> &[LayerId] {
         match &self.selection {
             Some(Selection::Layers(ids)) => ids,
@@ -230,7 +243,7 @@ impl Editor {
         if self.status == OVERLAPPING_SELECTION {
             self.detection
                 .notice()
-                .unwrap_or(HINT)
+                .unwrap_or(self.select_hint())
                 .clone_into(&mut self.status);
         }
     }

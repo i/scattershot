@@ -79,6 +79,33 @@ pub(crate) struct EditorKeys {
     pub(crate) filled: Key,
     pub(crate) draw: Key,
     pub(crate) guides: Key,
+    pub(crate) copy_drag: CopyModifier,
+}
+
+/// The modifier that, held as a drag starts, drags a copy instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CopyModifier {
+    /// Cmd on macOS, Ctrl elsewhere.
+    Command,
+    /// Option on macOS, Alt elsewhere.
+    Option,
+}
+
+impl CopyModifier {
+    pub(crate) fn is_held(self, modifiers: egui::Modifiers) -> bool {
+        match self {
+            Self::Command => modifiers.command,
+            Self::Option => modifiers.alt,
+        }
+    }
+
+    /// The name the config file uses.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Command => "cmd",
+            Self::Option => "option",
+        }
+    }
 }
 
 impl Default for EditorKeys {
@@ -91,6 +118,7 @@ impl Default for EditorKeys {
             filled: Key::F,
             draw: Key::D,
             guides: Key::G,
+            copy_drag: CopyModifier::Command,
         }
     }
 }

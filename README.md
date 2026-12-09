@@ -50,7 +50,7 @@ Pink lines line things up and make the gaps match. Hold **⌘** to make the guid
 | `R` / `F` | Outline / fill; pick box or oval in toolbar |
 | `G` | Smart guides on or off |
 | `⌘C` / `⌘V` | Copy picked layers / paste layers |
-| `⌘`-drag | Drag a copy of a layer or mark |
+| `⌘`-drag | Drag a copy of a layer or mark; set `copy_drag = "option"` to use `⌥` |
 | `⌘↵` | Copy picture and prompt; `⌘C` with nothing picked does same |
 | `⌘S` | Save files in `~/Pictures/Scattershot/<timestamp>/` by default |
 
@@ -69,6 +69,13 @@ take_over_macos_shortcuts = true
 ```
 
 The app reloads on edit. Quit it from the menu bar icon and **⌘⇧4** goes back to macOS. Copy keeps the capture in memory unless you set `auto = true`; **⌘S** always saves. Relative save paths start in your home folder.
+
+To drag copies with **⌥** instead of **⌘**, the way most design apps do:
+
+```toml
+[shortcuts.editor]
+copy_drag = "option"
+```
 
 Scattershot plays the Mac screenshot sound when you keep a capture. To turn it off:
 

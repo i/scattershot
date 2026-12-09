@@ -41,6 +41,9 @@ pub(super) fn template() -> String {
 # Toggle snapping and alignment guides.
 # guides = "{guides}"
 
+# Hold while dragging to drag a copy: "cmd" or "option".
+# copy_drag = "{copy_drag}"
+
 [capture]
 # Play the macOS screenshot sound when a capture is kept.
 # sound = {DEFAULT_CAPTURE_SOUND}
@@ -59,6 +62,7 @@ pub(super) fn template() -> String {
         filled = key(keys.filled),
         draw = key(keys.draw),
         guides = key(keys.guides),
+        copy_drag = keys.copy_drag.name(),
     )
 }
 

@@ -1,6 +1,8 @@
 use egui::{Context, Event, InputState, Modifiers, PointerButton, Response};
 use scattershot_core::{AnnotationId, Document, Point, Rect, Shape};
 
+use crate::config::CopyModifier;
+
 use super::gesture::{self, ActiveGesture, ArrowEnd, Gesture, Handle};
 use super::tool::{ShapeKind, Tool};
 use super::view::View;
@@ -53,10 +55,11 @@ impl Editor {
                             gesture.update(&mut self.document, pointer, modifiers);
                         }
                     } else {
-                        // Command turns snapping off, except in a copy drag,
-                        // where it is held to make the copies.
-                        let bypass = modifiers.command
-                            && !matches!(active, ActiveGesture::Layer(drag) if drag.moves_copies());
+                        // Command turns snapping off, except in a copy drag
+                        // where it is the modifier held to make the copies.
+                        let held_for_copies = self.keys.copy_drag == CopyModifier::Command
+                            && matches!(active, ActiveGesture::Layer(drag) if drag.moves_copies());
+                        let bypass = modifiers.command && !held_for_copies;
                         let snap_threshold = (self.smart_guides && !bypass)
                             .then(|| view.length_to_image(SNAP_THRESHOLD));
                         active.update(&mut self.document, pointer, modifiers, snap_threshold);
@@ -98,7 +101,7 @@ impl Editor {
 
         if matches!(self.tool, Tool::Select | Tool::Text) {
             let modifiers = ctx.input(|input| input.modifiers);
-            let copy = self.tool == Tool::Select && modifiers.command;
+            let copy = self.tool == Tool::Select && self.keys.copy_drag.is_held(modifiers);
             if let Some(hit) = self.hit(ctx, press) {
                 self.clear_layer_selection_notice();
                 self.history.record(&self.document);

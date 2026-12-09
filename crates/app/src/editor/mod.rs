@@ -138,7 +138,7 @@ impl Editor {
     }
 
     pub fn ui(&mut self, ui: &mut Ui) {
-        let select_hint = (self.tool == Tool::Select).then_some(layers::HINT);
+        let select_hint = (self.tool == Tool::Select).then(|| self.select_hint());
         if let Some(status) = self.detection.poll(
             ui.ctx(),
             &self.screenshot,
@@ -209,7 +209,7 @@ impl Editor {
                 let lock_reason = (self.status != layers::OVERLAPPING_SELECTION)
                     .then(|| self.layer_lock_reason())
                     .flatten();
-                if self.status == layers::HINT {
+                if self.status == self.select_hint() {
                     message(lock_reason.unwrap_or(&self.status));
                 } else {
                     message(&self.status);

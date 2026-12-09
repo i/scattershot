@@ -28,8 +28,8 @@ impl Editor {
         }
         self.tool = tool;
         if tool == Tool::Select && matches!(self.detection, Detection::Complete { .. }) {
-            self.status = self.detection.notice().unwrap_or(layers::HINT).into();
-        } else if self.status == layers::HINT {
+            self.status = self.detection.notice().unwrap_or(self.select_hint()).into();
+        } else if self.status == self.select_hint() {
             self.status.clear();
         }
     }

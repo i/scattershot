@@ -7,8 +7,10 @@ use scattershot_core::{Layer, LayerId, LayerKind, Point, Rect};
 use super::super::canvas::SELECTION_COLOR;
 use super::super::tool::Tool;
 use super::{
-    Editor, Selection, click, command_drag, drag, harness_with_layers as harness, screen, type_text,
+    Editor, Selection, click, command_drag, drag, harness_with_layers as harness,
+    harness_with_settings, modifier_drag, screen, type_text,
 };
+use crate::config::{CopyModifier, EditorSettings};
 
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
     Rect::from_corners(Point::new(left, top), Point::new(right, bottom))
@@ -1016,4 +1018,32 @@ fn a_command_dragged_card_brings_its_label_to_retype_or_delete_in_the_copy() {
     let document = &harness.state().document;
     assert!(document.edit(label).unwrap().removed);
     assert!(document.layer(card).is_some(), "the card copy stays");
+}
+
+#[test]
+fn with_copy_drag_set_to_option_option_drags_a_copy_and_command_drags_the_original() {
+    let mut settings = EditorSettings::for_test(std::env::temp_dir());
+    settings.keys.copy_drag = CopyModifier::Option;
+    let mut harness = harness_with_settings(vec![region()], None, settings);
+    let (from, to) = (screen(&harness, 80.0, 60.0), screen(&harness, 120.0, 80.0));
+    modifier_drag(&mut harness, from, to, Modifiers::ALT);
+
+    let document = &harness.state().document;
+    let [copy] = document.copies() else {
+        panic!("expected one copy, found {:?}", document.copies());
+    };
+    assert_eq!(
+        document.edit(copy.id).unwrap().target,
+        rect(80.0, 50.0, 160.0, 110.0)
+    );
+    assert!(document.edit(LayerId(0)).is_none());
+
+    let (from, to) = (screen(&harness, 60.0, 40.0), screen(&harness, 60.0, 50.0));
+    command_drag(&mut harness, from, to);
+    let document = &harness.state().document;
+    assert_eq!(document.copies().len(), 1);
+    assert_eq!(
+        document.edit(LayerId(0)).unwrap().target,
+        rect(40.0, 40.0, 120.0, 100.0)
+    );
 }

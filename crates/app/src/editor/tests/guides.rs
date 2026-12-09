@@ -2,7 +2,12 @@ use egui::{Event, Key, Modifiers, Pos2};
 use egui_kittest::Harness;
 use scattershot_core::{Layer, LayerId, LayerKind, Point, Rect};
 
-use super::{Editor, click, command_drag, drag, harness_with_layers, screen};
+use crate::config::{CopyModifier, EditorSettings};
+
+use super::{
+    Editor, click, command_drag, drag, harness_with_layers, harness_with_settings, modifier_drag,
+    screen,
+};
 
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
     Rect::from_corners(Point::new(left, top), Point::new(right, bottom))
@@ -17,13 +22,17 @@ fn layer(id: u32, parent: Option<u32>, source: Rect) -> Layer {
     }
 }
 
-fn siblings() -> Harness<'static, Editor> {
-    harness_with_layers(vec![
+fn sibling_layers() -> Vec<Layer> {
+    vec![
         layer(0, None, rect(15.0, 10.0, 330.0, 175.0)),
         layer(1, Some(0), rect(45.0, 40.0, 85.0, 70.0)),
         layer(2, Some(0), rect(140.0, 100.0, 230.0, 135.0)),
         layer(3, Some(0), rect(140.0, 145.0, 300.0, 155.0)),
-    ])
+    ]
+}
+
+fn siblings() -> Harness<'static, Editor> {
+    harness_with_layers(sibling_layers())
 }
 
 fn target(harness: &Harness<'_, Editor>) -> Rect {
@@ -349,4 +358,22 @@ fn a_copy_dragged_with_command_held_still_snaps() {
     let document = &harness.state().document;
     let copy = document.copies().first().expect("the drag made a copy").id;
     assert_eq!(document.edit(copy).unwrap().target.min().x, 140.0);
+}
+
+#[test]
+fn a_copy_dragged_with_option_snaps_unless_command_is_also_held() {
+    let mut settings = EditorSettings::for_test(std::env::temp_dir());
+    settings.keys.copy_drag = CopyModifier::Option;
+    for (modifiers, expected) in [
+        (Modifiers::ALT, 140.0),
+        (Modifiers::ALT | Modifiers::COMMAND, 137.0),
+    ] {
+        let mut harness = harness_with_settings(sibling_layers(), None, settings.clone());
+        let (from, to) = (screen(&harness, 65.0, 55.0), screen(&harness, 157.0, 61.0));
+        modifier_drag(&mut harness, from, to, modifiers);
+
+        let document = &harness.state().document;
+        let copy = document.copies().first().expect("the drag made a copy").id;
+        assert_eq!(document.edit(copy).unwrap().target.min().x, expected);
+    }
 }

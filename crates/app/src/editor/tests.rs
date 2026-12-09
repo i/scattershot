@@ -77,7 +77,7 @@ fn the_editor_opens_in_select_with_layer_editing_available() {
         source: Rect::from_corners(Point::new(40.0, 30.0), Point::new(120.0, 90.0)),
     };
     let mut harness = harness_with_layers(vec![layer]);
-    assert_eq!(harness.state().status, super::layers::HINT);
+    assert_eq!(harness.state().status, harness.state().select_hint());
 
     click(&mut harness, 80.0, 60.0);
     assert_eq!(harness.state().selected_layer(), Some(LayerId(0)));
@@ -500,20 +500,25 @@ fn toolbar_undo_while_typing_removes_the_text_mark() {
 
 /// Drags from `from` to `to` with Command held throughout.
 fn command_drag(harness: &mut Harness<'_, Editor>, from: Pos2, to: Pos2) {
+    modifier_drag(harness, from, to, Modifiers::COMMAND);
+}
+
+/// Drags from `from` to `to` with `modifiers` held throughout.
+fn modifier_drag(harness: &mut Harness<'_, Editor>, from: Pos2, to: Pos2, modifiers: Modifiers) {
     let button = |pos, pressed| Event::PointerButton {
         pos,
         button: PointerButton::Primary,
         pressed,
-        modifiers: Modifiers::COMMAND,
+        modifiers,
     };
     harness.hover_at(from);
-    harness.event_modifiers(button(from, true), Modifiers::COMMAND);
+    harness.event_modifiers(button(from, true), modifiers);
     harness.run();
     for pos in [from + (to - from) / 2.0, to] {
-        harness.event_modifiers(Event::PointerMoved(pos), Modifiers::COMMAND);
+        harness.event_modifiers(Event::PointerMoved(pos), modifiers);
         harness.run();
     }
-    harness.event_modifiers(button(to, false), Modifiers::COMMAND);
+    harness.event_modifiers(button(to, false), modifiers);
     harness.run();
 }
 
@@ -730,7 +735,7 @@ fn a_narrow_window_truncates_the_status_hint_before_the_size_readout() {
     harness.set_size(vec2(480.0, 600.0));
     harness.run();
 
-    let hint = harness.get_by_label(super::layers::HINT).rect();
+    let hint = harness.get_by_label(harness.state().select_hint()).rect();
     let readout = harness.get_by_label("400 x 200 px   100%").rect();
     assert!(
         hint.max.x <= readout.min.x,

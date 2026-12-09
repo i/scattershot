@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde::de::{Deserializer, SeqAccess, Visitor};
 use toml::Spanned;
 
-use super::{Config, ConfigFile, EditorKeys};
+use super::{Config, ConfigFile, CopyModifier, EditorKeys};
 use crate::editor::is_reserved_shortcut;
 
 #[derive(Default, Deserialize)]
@@ -71,6 +71,7 @@ struct RawEditor {
     filled: Option<Spanned<String>>,
     draw: Option<Spanned<String>>,
     guides: Option<Spanned<String>>,
+    copy_drag: Option<Spanned<String>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -152,6 +153,18 @@ impl RawEditor {
         keys: &mut EditorKeys,
         error: &impl Fn(Range<usize>, &str) -> String,
     ) -> Result<(), String> {
+        if let Some(input) = self.copy_drag {
+            let name = input.get_ref();
+            keys.copy_drag = [CopyModifier::Command, CopyModifier::Option]
+                .into_iter()
+                .find(|modifier| modifier.name() == name)
+                .ok_or_else(|| {
+                    error(
+                        input.span(),
+                        &format!("copy_drag: expected \"cmd\" or \"option\", found {name:?}"),
+                    )
+                })?;
+        }
         let actions = [
             ("select", self.select, &mut keys.select),
             ("text", self.text, &mut keys.text),
