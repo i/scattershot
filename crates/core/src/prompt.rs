@@ -19,7 +19,7 @@ pub fn prompt_markdown(spec: &Spec, saved: Option<&SavedFiles<'_>>) -> String {
         (false, true) => " on the attached before/after screenshot",
     };
     let coordinate_space = if has_changes {
-        "original screenshot, in both halves"
+        "original screenshot, in both halves; notes and marks are drawn on the after half"
     } else if saved.is_some() {
         "screenshot"
     } else {
@@ -363,7 +363,7 @@ mod tests {
 
         assert_eq!(
             prompt_markdown(&spec, None),
-            "UI feedback from Scattershot on the attached before/after screenshot. Coordinates are pixels in the 800x600 original screenshot, in both halves.\n\
+            "UI feedback from Scattershot on the attached before/after screenshot. Coordinates are pixels in the 800x600 original screenshot, in both halves; notes and marks are drawn on the after half.\n\
              \n\
              1. [at (25, 40)] Keep the heading\n\
              \n\
@@ -389,7 +389,7 @@ mod tests {
         };
         assert!(
             prompt_markdown(&spec, Some(&saved)).starts_with(
-                "UI feedback from Scattershot. Coordinates are pixels in the 800x600 original screenshot, in both halves.\n\
+                "UI feedback from Scattershot. Coordinates are pixels in the 800x600 original screenshot, in both halves; notes and marks are drawn on the after half.\n\
                  \n\
                  - Annotated: /tmp/export/annotated.png\n",
             )

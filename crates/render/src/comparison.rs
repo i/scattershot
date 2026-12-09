@@ -1,9 +1,9 @@
 use scattershot_core::{Color, Document, Point, Rect, change_label};
 use tiny_skia::{PathBuilder, Pixmap, Stroke, StrokeDash, Transform};
 
-use crate::composite::{composite, stamp};
+use crate::composite::{draw_annotations, stamp};
 use crate::layers::after;
-use crate::pixels::copy_pixels;
+use crate::pixels::{Screenshot, copy_pixels};
 use crate::sprite::{label, paint};
 use crate::text;
 
@@ -14,12 +14,14 @@ const GUTTER: u32 = 12;
 const HEADING_HEIGHT: u32 = 24;
 
 /// Without layer edits, preserves the original annotated export. With edits,
-/// shows that export beside the edited screenshot with matching change chips.
+/// shows the original beside the edited screenshot with matching change
+/// chips. The user's marks go on the after panel, where the editor showed
+/// them, and over the chips so a chip never hides what the user wrote.
 pub fn output(document: &Document, rgba: &[u8]) -> Pixmap {
-    let mut before = composite(document, rgba);
     if document.edits().next().is_none() {
-        return before;
+        return crate::composite(document, rgba);
     }
+    let mut before = Screenshot::new(document.width(), document.height(), rgba).pixmap();
     let mut after = after(document, rgba);
     let dash = Stroke {
         width: 2.0,
@@ -34,6 +36,7 @@ pub fn output(document: &Document, rgba: &[u8]) -> Pixmap {
             mark(&mut after, edit.target, &chip, &dash);
         }
     }
+    draw_annotations(&mut after, document);
     compare(&before, &after)
 }
 

@@ -360,3 +360,33 @@ fn comparison_marks_removal_only_on_the_before_panel_and_keeps_alpha() {
         assert!((after_x..result.width()).all(|x| pixel(&result, x, y) == transparent));
     }
 }
+
+#[test]
+fn comparison_draws_marks_on_the_after_panel_only() {
+    // Marks are drawn on the edited view in the editor, so they describe the
+    // after image; on the before panel they would also hide change chips.
+    let (width, height) = (40, 80);
+    let background = [236, 236, 236, 255];
+    let rgba = vec![background; (width * height) as usize];
+    let mut document = edited_document(width, height, rect(4, 4, 8, 8), rect(24, 4, 8, 8));
+    document.add(
+        Style {
+            color: Color::BLACK,
+            size: 2.0,
+        },
+        Shape::Box {
+            rect: rect(4, 40, 30, 30),
+        },
+    );
+
+    let result = output(&document, rgba.as_flattened());
+
+    // Tall images sit side by side, each below a heading.
+    let (heading, after_x) = (24, width + 12);
+    let box_left = (4, heading + 55);
+    assert_eq!(pixel(&result, box_left.0, box_left.1), background);
+    assert_eq!(
+        pixel(&result, after_x + box_left.0, box_left.1),
+        [0, 0, 0, 255]
+    );
+}

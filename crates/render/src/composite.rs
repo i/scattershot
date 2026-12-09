@@ -14,11 +14,16 @@ use crate::sprite::{badge, note_label, paint, text_label};
 /// of the document's `width * height` pixels.
 pub fn composite(document: &Document, rgba: &[u8]) -> Pixmap {
     let mut pixmap = Screenshot::new(document.width(), document.height(), rgba).pixmap();
+    draw_annotations(&mut pixmap, document);
+    pixmap
+}
+
+/// Draws every annotation over `pixmap`, which has the document's size.
+pub(crate) fn draw_annotations(pixmap: &mut Pixmap, document: &Document) {
     let image = document.size();
     for (annotation, number) in document.numbered() {
-        draw_annotation(&mut pixmap, annotation, number, image);
+        draw_annotation(pixmap, annotation, number, image);
     }
-    pixmap
 }
 
 fn draw_annotation(pixmap: &mut Pixmap, annotation: &Annotation, number: Option<u32>, image: Size) {
