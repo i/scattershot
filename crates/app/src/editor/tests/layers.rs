@@ -940,7 +940,7 @@ fn selection_frames(harness: &Harness<'_, Editor>) -> Vec<egui::Rect> {
 }
 
 #[test]
-fn selection_frames_of_neighbouring_layers_stay_on_their_own_layer() {
+fn each_selected_layer_gets_one_frame_on_itself_and_nothing_wraps_them() {
     let top = Layer {
         source: rect(40.0, 30.0, 120.0, 60.0),
         ..region()
@@ -962,13 +962,12 @@ fn selection_frames_of_neighbouring_layers_stay_on_their_own_layer() {
         on_screen(40.0, 30.0, 120.0, 60.0),
         on_screen(40.0, 62.0, 120.0, 92.0),
     ];
-    let group = layers[0].union(layers[1]);
     let frames = selection_frames(&harness);
-    assert!(frames.len() >= 2, "{frames:?}");
+    assert_eq!(frames.len(), 2, "one frame per selected layer: {frames:?}");
     for frame in frames {
         assert!(
-            layers.iter().any(|layer| layer.contains_rect(frame)) || frame.contains_rect(group),
-            "{frame:?} crosses into a neighbouring layer {layers:?}"
+            layers.iter().any(|layer| layer.contains_rect(frame)),
+            "{frame:?} is not on one selected layer {layers:?}"
         );
     }
 }

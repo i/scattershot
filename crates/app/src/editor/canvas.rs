@@ -124,13 +124,11 @@ impl Editor {
                 StrokeKind::Middle,
             );
         }
-        let mut group_bounds = Rect::NOTHING;
         for &id in selected {
             let layer = self.document.layer(id).expect("the selected layer exists");
             let rect =
                 layers::visible_rect(&self.document, layer).expect("the selected layer is visible");
             let bounds = view.rect_to_screen(rect);
-            group_bounds = group_bounds.union(bounds);
             // Handles mean "drag to resize", which a box still being drawn
             // does not offer yet.
             let resizable = selected.len() == 1 && preview.is_none();
@@ -143,9 +141,6 @@ impl Editor {
                     .flat_map(|rect| rect.corners())
                     .map(|point| view.to_screen(point)),
             );
-        }
-        if selected.len() > 1 {
-            paint_selection_frame(painter, group_bounds);
         }
     }
 }
