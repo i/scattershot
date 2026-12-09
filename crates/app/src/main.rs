@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod bundle;
 mod capture;
 mod capture_session;
 mod cli;
@@ -24,6 +26,11 @@ use crate::editor::Editor;
 use crate::screenshot::Screenshot;
 
 fn main() -> ExitCode {
+    #[cfg(target_os = "macos")]
+    if bundle::launched_as_app() {
+        bundle::prepare();
+        return report(daemon::run(None, None));
+    }
     let cli = Cli::parse();
     match cli.command {
         Command::Edit { image, out } => edit(&image, out),

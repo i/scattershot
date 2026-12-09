@@ -1,14 +1,14 @@
 # Releasing
 
 ```sh
-tools/release.sh 0.2.2
+tools/release.sh 0.2.4
 ```
 
-The script builds a universal binary, signs it, publishes a GitHub release and updates the `i/tap` Homebrew formula.
+The script builds `Scattershot.app` as a universal bundle (Info.plist from `packaging/macos/Info.plist`), signs it, publishes it as a zip on a GitHub release and updates the `i/tap` Homebrew cask.
 
 ## Signing
 
-Every release is signed with one self-signed certificate, "Scattershot Code Signing". macOS ties Screen Recording permission to the signer, so a stable certificate keeps that permission across `brew upgrade`. An ad-hoc signature changes with every build, and users would have to grant permission again after each upgrade.
+Every release is signed with one self-signed certificate, "Scattershot Code Signing". For an app bundle, macOS keys Screen Recording permission by bundle ID (`sh.scattershot`) and signer, so the same certificate keeps that permission across `brew upgrade`. A bare binary is keyed by its path instead, which changes with every Homebrew version; that is why it ships as an app.
 
 The identity lives outside the repo:
 
@@ -36,5 +36,3 @@ security add-trusted-cert -r trustRoot -p codeSign -k "$kc" $dir/cert.pem
 security list-keychains -d user -s ~/Library/Keychains/login.keychain-db "$kc"
 security find-identity -v -p codesigning   # lists "Scattershot Code Signing"
 ```
-
-`--HEAD` installs build from source and stay ad-hoc signed, so they need permission again after each upgrade.

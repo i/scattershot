@@ -75,9 +75,7 @@ fn invalid_settings_name_the_file_line_and_problem() {
     ] {
         let error = file().parse(text).unwrap_err();
         assert!(
-            error.starts_with(&format!(
-                "/home/test-user/.scattershot/config.toml:{line}: "
-            )),
+            error.starts_with(&format!("{}:{line}: ", file().path().display())),
             "{error}"
         );
         assert_eq!(error.lines().count(), 1);

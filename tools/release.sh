@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds a universal macOS binary, publishes it as a GitHub release of
-# i/scattershot, and points the i/tap Homebrew formula at it.
+# Builds Scattershot.app as a universal macOS bundle, publishes it as a GitHub
+# release of i/scattershot, and points the i/tap Homebrew cask at it.
 #
 # Usage: tools/release.sh 0.2.0
 #
@@ -31,9 +31,8 @@ if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
   exit 1
 fi
 
-# One certificate signs every release, so macOS keeps Screen Recording
-# permission across upgrades: an ad-hoc signature changes with every build,
-# and the permission is tied to it.
+# One certificate signs every release. macOS keys Screen Recording permission
+# for an app by its bundle ID and signer, so the permission survives upgrades.
 identity="${SCATTERSHOT_SIGNING_IDENTITY:-Scattershot Code Signing}"
 signing_dir="${SCATTERSHOT_SIGNING_DIR:-$HOME/.config/scattershot/signing}"
 keychain="$HOME/Library/Keychains/scattershot-signing.keychain-db"
@@ -55,79 +54,81 @@ trap 'rm -rf "$work"' EXIT
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
   cargo build -q --release --locked -p scattershot --target "$target"
 done
-lipo -create -output "$work/scattershot" \
+
+app="$work/Scattershot.app"
+mkdir -p "$app/Contents/MacOS"
+sed "s/@VERSION@/${version}/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+plutil -lint -s "$app/Contents/Info.plist"
+lipo -create -output "$app/Contents/MacOS/scattershot" \
   target/aarch64-apple-darwin/release/scattershot \
   target/x86_64-apple-darwin/release/scattershot
-codesign --force --sign "$identity" --identifier sh.scattershot "$work/scattershot"
-codesign --verify "$work/scattershot"
-if ! codesign -d -r- "$work/scattershot" 2>&1 | grep -q 'certificate leaf'; then
-  echo "release: the binary is not signed with a certificate" >&2
+# Signing the bundle also signs its executable, which replaces the linker's
+# ad-hoc signature on the arm64 half.
+codesign --force --sign "$identity" "$app"
+codesign --verify --strict "$app"
+requirement="$(codesign -d -r- "$app" 2>&1)"
+if [[ "$requirement" != *'identifier "sh.scattershot"'* || "$requirement" != *'certificate leaf'* ]]; then
+  echo "release: the app is not signed as sh.scattershot with a certificate" >&2
   exit 1
 fi
 
-archive="scattershot-${version}-macos.tar.gz"
-tar -C "$work" -czf "$work/$archive" scattershot
+archive="Scattershot-${version}.zip"
+ditto -c -k --keepParent "$app" "$work/$archive"
 sha="$(shasum -a 256 "$work/$archive" | cut -d' ' -f1)"
 
 git tag -a "$tag" -m "Scattershot ${tag}"
 git push -q origin main "$tag"
 gh release create "$tag" "$work/$archive" --repo "$repo" --title "Scattershot ${tag}" \
-  --notes "Universal macOS binary (Apple silicon and Intel). Install with \`brew install i/tap/scattershot\`."
+  --notes "Scattershot.app, universal (Apple silicon and Intel). Install with \`brew install --cask i/tap/scattershot\`."
 asset_id="$(gh api "repos/${repo}/releases/tags/${tag}" --jq ".assets[] | select(.name == \"${archive}\") | .id")"
 
 gh repo clone "$tap" "$work/tap" -- -q
-formula="$work/tap/Formula/scattershot.rb"
-cat > "$formula" <<EOF
-class Scattershot < Formula
-  desc "Screenshot annotator that turns UI touch-ups into instructions for coding agents"
-  homepage "https://github.com/${repo}"
-  # The repository is private, so the release asset is fetched through the
-  # GitHub API with the installing user's token.
-  url "https://api.github.com/repos/${repo}/releases/assets/${asset_id}",
-      headers: [
-        "Accept: application/octet-stream",
-        "Authorization: Bearer #{ENV.fetch("HOMEBREW_GITHUB_API_TOKEN", "")}",
-      ]
+cask="$work/tap/Casks/scattershot.rb"
+mkdir -p "$(dirname "$cask")"
+cat > "$cask" <<EOF
+cask "scattershot" do
   version "${version}"
   sha256 "${sha}"
 
-  head do
-    url "ssh://git@github.com/${repo}.git", branch: "main", using: :git
-    depends_on "rust" => :build
+  # The repository is private, so the release asset is fetched through the
+  # GitHub API with the installing user's token.
+  url "https://api.github.com/repos/${repo}/releases/assets/${asset_id}",
+      header: [
+        "Accept: application/octet-stream",
+        "Authorization: Bearer #{ENV.fetch("HOMEBREW_GITHUB_API_TOKEN", "")}",
+      ]
+  name "Scattershot"
+  desc "Screenshot annotator that turns UI touch-ups into instructions for coding agents"
+  homepage "https://github.com/${repo}"
+
+  depends_on macos: ">= :sonoma"
+
+  app "Scattershot.app"
+  binary "#{appdir}/Scattershot.app/Contents/MacOS/scattershot"
+
+  # Opening the app starts the background daemon, which also adds it as a
+  # login item and writes the default config file.
+  postflight do
+    system_command "/usr/bin/open", args: ["#{appdir}/Scattershot.app"]
   end
 
-  depends_on :macos
+  # SIGTERM lets the daemon give back any macOS screenshot shortcuts it took over.
+  uninstall signal: [["TERM", "sh.scattershot"]]
 
-  def install
-    if build.head?
-      system "cargo", "install", *std_cargo_args(path: "crates/app")
-    else
-      bin.install "scattershot"
-    end
+  zap trash: [
+    "~/Library/Application Support/Scattershot",
+    "~/Library/Logs/Scattershot.log",
+  ]
 
-    (buildpath/"config.toml").write Utils.safe_popen_read(bin/"scattershot", "config", "--template")
-    (etc/"scattershot").install "config.toml"
-  end
-
-  def caveats
-    <<~EOS
-      Your settings are in #{etc}/scattershot/config.toml. Run "scattershot config" to edit them.
-    EOS
-  end
-
-  service do
-    run [opt_bin/"scattershot", "daemon"]
-    keep_alive true
-    log_path var/"log/scattershot.log"
-    error_log_path var/"log/scattershot.log"
-  end
-
-  test do
-    assert_match "daemon", shell_output("#{bin}/scattershot --help")
-  end
+  caveats <<~EOS
+    Scattershot runs in the background and starts at login. Press Cmd+Shift+2 to capture.
+    Run "scattershot config" to change the shortcut and other settings.
+  EOS
 end
 EOF
-git -C "$work/tap" commit -q -am "scattershot ${version}"
+git -C "$work/tap" rm -q --ignore-unmatch Formula/scattershot.rb
+git -C "$work/tap" add Casks/scattershot.rb
+git -C "$work/tap" commit -q -m "scattershot ${version}"
 git -C "$work/tap" push -q
 
 echo "released ${tag}: ${archive} (${sha})"

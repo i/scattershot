@@ -6,27 +6,23 @@ Draw on a screenshot. Show your coding agent what to fix. No more “the thing b
 
 ## HOW TO GET IT
 
-Mac only for now (Apple silicon and Intel). It comes prebuilt, so no Rust needed. The repo and the Homebrew tap are private: you need access to both, an SSH key on GitHub, and a GitHub token so Homebrew can download the release.
+Mac only for now (Apple silicon and Intel, macOS 14 or newer). It comes prebuilt, so no Rust needed. The repo and the Homebrew tap are private: you need access to both, an SSH key on GitHub, and a GitHub token so Homebrew can download the release.
 
 ```sh
 export HOMEBREW_GITHUB_API_TOKEN="$(gh auth token)"   # put this in your shell profile
 brew tap i/tap git@github.com:i/homebrew-tap.git
-brew install i/tap/scattershot
-brew services start scattershot   # runs the daemon now and at every login
+brew install --cask i/tap/scattershot
 ```
 
-The first time you press **⌘⇧2**, macOS asks for Screen Recording permission for `scattershot`. Grant it in **System Settings → Privacy & Security → Screen Recording**, then run `brew services restart scattershot`.
+That puts **Scattershot.app** in Applications and starts it. It runs in the background (no Dock icon) and starts again at every login. You can turn that off in **System Settings → General → Login Items**.
 
-To update:
+The first time it starts, macOS asks for Screen Recording permission. Turn on **Scattershot** in **System Settings → Privacy & Security → Screen Recording**, then quit it (`killall scattershot`) and open it again from Applications. You only do this once; upgrades keep the permission.
 
-```sh
-brew upgrade scattershot
-brew services restart scattershot
-```
+To update: `brew upgrade --cask scattershot`.
 
-Want the newest `main` instead of a release? `brew install --HEAD i/tap/scattershot` builds it from source (that one does pull in Rust).
+Messages and errors go to `~/Library/Logs/Scattershot.log`.
 
-Don't want it at login? Run `scattershot daemon` in a terminal instead. Give the terminal Screen Recording permission.
+Moving from the old formula? Run `brew services stop scattershot && brew uninstall scattershot` first.
 
 Already have a PNG? Run `scattershot edit shot.png`.
 
@@ -62,7 +58,7 @@ Pink lines line things up and make the gaps match. Hold **⌘** to make the guid
 
 ## CHANGE THE SETTINGS
 
-Run `scattershot config` to open your settings. Homebrew installs them at `<prefix>/etc/scattershot/config.toml`; from source they live at `~/.scattershot/config.toml`. `scattershot config --path` shows the active path, or set `SCATTERSHOT_CONFIG` to use a different file.
+Run `scattershot config` to open your settings in `~/Library/Application Support/Scattershot/config.toml`. `scattershot config --path` shows the path, or set `SCATTERSHOT_CONFIG` to use a different file.
 
 To use Scattershot instead of the Mac screenshot tool on **⌘⇧4**:
 
@@ -72,7 +68,7 @@ capture = "cmd+shift+4"
 take_over_macos_shortcuts = true
 ```
 
-The daemon reloads on edit. Stop it and **⌘⇧4** goes back to macOS. Copy keeps the capture in memory unless you set `auto = true`; **⌘S** always saves. Relative save paths start in your home folder.
+The app reloads on edit. Quit it (`killall scattershot`) and **⌘⇧4** goes back to macOS. Copy keeps the capture in memory unless you set `auto = true`; **⌘S** always saves. Relative save paths start in your home folder.
 
 ## WHAT THE AGENT GETS
 

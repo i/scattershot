@@ -14,7 +14,12 @@ impl Home {
     }
 
     fn file(&self) -> PathBuf {
-        self.0.join(".scattershot/config.toml")
+        if cfg!(target_os = "macos") {
+            self.0
+                .join("Library/Application Support/Scattershot/config.toml")
+        } else {
+            self.0.join(".scattershot/config.toml")
+        }
     }
 
     fn config(&self, flag: &str) -> Output {
@@ -50,7 +55,7 @@ fn path_prints_only_the_config_location() {
 fn check_returns_an_error_for_an_invalid_config_and_success_for_a_valid_one() {
     let home = Home::new("check-flag");
     let file = home.file();
-    fs::create_dir(file.parent().unwrap()).unwrap();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "[save]\nauto = true\n").unwrap();
     let good = home.config("--check");
     assert_eq!(good.status.code(), Some(0));
@@ -79,7 +84,7 @@ fn template_prints_valid_toml_without_creating_a_file() {
     assert!(generated.stderr.is_empty());
     assert!(!home.file().exists());
 
-    fs::create_dir(home.file().parent().unwrap()).unwrap();
+    fs::create_dir_all(home.file().parent().unwrap()).unwrap();
     fs::write(home.file(), generated.stdout).unwrap();
     assert_eq!(home.config("--check").status.code(), Some(0));
 }
