@@ -201,6 +201,11 @@ impl Editor {
                 let mut message = |text: &str| {
                     ui.add(Label::new(RichText::new(text).weak()).truncate());
                 };
+                // The inline field has no room for its own instructions.
+                if let Some(entry) = &self.text_entry {
+                    message(entry.hint());
+                    return;
+                }
                 let lock_reason = (self.status != layers::OVERLAPPING_SELECTION)
                     .then(|| self.layer_lock_reason())
                     .flatten();

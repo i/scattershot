@@ -1,5 +1,7 @@
+use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton};
-use egui_kittest::{Harness, kittest::Queryable as _};
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable as _;
 use scattershot_core::{Layer, LayerId, LayerKind, Point, Rect};
 
 use super::{Editor, click, drag, harness_with_layers, screen, type_text};
@@ -639,4 +641,60 @@ fn layers_overlapping_a_moved_layer_do_not_stay_behind() {
     modified_click(&mut harness, 80.0, 160.0, Modifiers::COMMAND);
     assert_eq!(harness.state().selected_layer(), Some(LayerId(1)));
     harness.get_by_label("This layer cannot be edited: an edited layer contains it.");
+}
+
+fn text_layer(text: &str) -> Layer {
+    let mut layer = region();
+    layer.kind = LayerKind::Text { text: text.into() };
+    layer
+}
+
+#[test]
+fn the_retype_field_sits_on_the_text_it_replaces() {
+    let mut harness = harness(vec![text_layer("Original")]);
+    double_click(&mut harness, 80.0, 60.0);
+
+    let field = harness
+        .get_by(|node| matches!(node.role(), Role::TextInput | Role::MultilineTextInput))
+        .rect();
+    let layer_top_left = screen(&harness, 40.0, 30.0);
+    let layer_bottom = screen(&harness, 40.0, 90.0).y;
+    let layer_right = screen(&harness, 120.0, 30.0).x;
+    assert!(
+        (field.left() - layer_top_left.x).abs() < 1.0,
+        "{field:?} starts at the layer's left edge {layer_top_left:?}"
+    );
+    assert!(
+        field.top() >= layer_top_left.y && field.bottom() <= layer_bottom + 1.0,
+        "{field:?} stays within the layer's rows {layer_top_left:?}..{layer_bottom}"
+    );
+    // The original glyphs are still showing, so the selection spans them.
+    assert!(
+        (field.right() - layer_right).abs() < 3.0,
+        "{field:?} ends at the layer's right edge {layer_right}"
+    );
+}
+
+#[test]
+fn retyping_a_text_layer_shows_the_new_text_while_typing() {
+    let mut harness = harness(vec![text_layer("Original")]);
+    double_click(&mut harness, 80.0, 60.0);
+    command_key(&mut harness, Key::A);
+    type_text(&mut harness, "Replacement");
+
+    assert!(harness.state().text_entry.is_some());
+    let edit = harness.state().document.edit(LayerId(0)).unwrap();
+    assert_eq!(edit.text.as_deref(), Some("Replacement"));
+}
+
+#[test]
+fn typing_right_after_opening_a_text_layer_replaces_all_of_it() {
+    let mut harness = harness(vec![text_layer("Original")]);
+    double_click(&mut harness, 80.0, 60.0);
+    type_text(&mut harness, "New");
+    harness.key_press(Key::Enter);
+    harness.run();
+
+    let edit = harness.state().document.edit(LayerId(0)).unwrap();
+    assert_eq!(edit.text.as_deref(), Some("New"));
 }

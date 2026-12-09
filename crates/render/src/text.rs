@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use ab_glyph::{Font, FontRef, Glyph, PxScale, ScaleFont, point};
-use scattershot_core::{Color, Size};
+use scattershot_core::{Color, Point, Size};
 use tiny_skia::{Pixmap, PremultipliedColorU8};
 
 /// One bundled face, so text looks the same on every platform and in every
@@ -17,6 +17,25 @@ pub struct TextBlock {
     pub size: Size,
 }
 
+/// Where a renderer puts a text block inside the sprite or patch it draws, so
+/// an editor can lay a caret over the drawn glyphs. Image pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextPlacement {
+    /// The em size the text is drawn at.
+    pub em: f32,
+    /// The block's top-left corner, from the sprite's or patch's.
+    pub offset: Point,
+}
+
+/// The height of one line at an em size of `px`, without the gap below it.
+pub(crate) fn line_height(px: f32) -> f32 {
+    let font = &*FONT;
+    let units_per_em = font
+        .units_per_em()
+        .expect("the bundled font has units per em");
+    px * font.height_unscaled() / units_per_em
+}
+
 pub(crate) fn em_for_line_height(height: f32) -> f32 {
     let font = &*FONT;
     let units_per_em = font
@@ -28,10 +47,7 @@ pub(crate) fn em_for_line_height(height: f32) -> f32 {
 /// Lays `text` out at an em size of `px` pixels, breaking at explicit newlines.
 pub fn layout(text: &str, px: f32) -> TextBlock {
     let font = &*FONT;
-    let units_per_em = font
-        .units_per_em()
-        .expect("the bundled font has units per em");
-    let scale = PxScale::from(px * font.height_unscaled() / units_per_em);
+    let scale = PxScale::from(line_height(px));
     let scaled = font.as_scaled(scale);
     let line_height = scaled.height() + scaled.line_gap();
     let space_width = scaled.h_advance(font.glyph_id(' '));

@@ -1,12 +1,12 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use scattershot_core::{Color, Layer, Rect};
+use scattershot_core::{Color, Layer, Point, Rect};
 use tiny_skia::Pixmap;
 
 use crate::fill::{Background, color_distance};
 use crate::pixels::{Screenshot, size, straight_color};
-use crate::text;
+use crate::text::{self, TextPlacement};
 
 /// Redraws a text layer over its reconstructed background at the target size.
 /// Glyphs are clipped to the target, without wrapping the line.
@@ -26,6 +26,17 @@ pub fn retyped_text(
     )
 }
 
+/// Where `retyped_text` puts its single line inside the patch for `target`.
+pub fn retyped_text_placement(target: Rect) -> TextPlacement {
+    let (_, height) = size(target);
+    let height = height as f32;
+    let em = text::em_for_line_height(height);
+    TextPlacement {
+        em,
+        offset: Point::new(0.0, (height - text::line_height(em)) / 2.0),
+    }
+}
+
 pub(crate) fn draw(image: Screenshot<'_>, source: Rect, text: &str, target: Rect) -> Pixmap {
     let background = Background::sample_ring(image, source);
     let (width, height) = size(target);
@@ -39,9 +50,15 @@ pub(crate) fn draw(image: Screenshot<'_>, source: Rect, text: &str, target: Rect
     } else {
         Cow::Borrowed(text)
     };
-    let block = text::layout(&line, text::em_for_line_height(height as f32));
-    let y = (height as f32 - block.size.height) / 2.0;
-    text::draw(&block, &mut patch, 0.0, y, foreground);
+    let placement = retyped_text_placement(target);
+    let block = text::layout(&line, placement.em);
+    text::draw(
+        &block,
+        &mut patch,
+        placement.offset.x,
+        placement.offset.y,
+        foreground,
+    );
     patch
 }
 

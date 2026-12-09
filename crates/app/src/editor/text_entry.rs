@@ -1,10 +1,17 @@
+use egui::text::{CCursorRange, LayoutJob, TextFormat};
+use egui::text_edit::TextEditState;
 use egui::{
-    Area, Context, Event, Frame, Id, Key, KeyboardShortcut, Modifiers, Order, Pos2, Rect, TextEdit,
-    Ui, vec2,
+    Area, Color32, Event, FontId, Frame, Id, Key, KeyboardShortcut, Margin, Modifiers, Order, Pos2,
+    TextBuffer, TextEdit, Ui,
 };
-use scattershot_core::{AnnotationId, Document, LayerId, LayerKind, Point, Shape};
+use scattershot_core::{
+    AnnotationId, Document, LayerId, LayerKind, Point, Rect, Shape, text_origin,
+};
+use scattershot_render::{TextPlacement, retyped_text_placement, text_label_placement};
 
-use super::{Editor, Selection, gesture, layers};
+use super::canvas::SELECTION_COLOR;
+use super::theme::semibold;
+use super::{Editor, Selection, layers};
 
 #[derive(Clone, Copy, Debug, Hash)]
 pub(super) enum EntryTarget {
@@ -33,10 +40,26 @@ impl TextEntry {
         }
     }
 
-    /// Shows the box with its top-left corner at `position`. Enter finishes,
-    /// as does anything that takes focus away: Escape, or a click elsewhere.
-    /// Shift+Enter starts a new line.
-    pub fn show(&mut self, ui: &Ui, position: Pos2, hint: &str) -> EntryState {
+    pub fn hint(&self) -> &'static str {
+        match self.target {
+            EntryTarget::Mark(_) => "Enter to finish, Shift+Enter for a new line",
+            // The renderer redraws a layer's text on one line.
+            EntryTarget::Layer(_) => "Enter to finish",
+        }
+    }
+
+    /// Shows the field over the text it edits, its first glyph at `origin`.
+    /// While the canvas still shows a layer's original glyphs, `spread_to`
+    /// is the width they span. Enter finishes, as does anything that takes
+    /// focus away: Escape, or a click elsewhere. In a mark, Shift+Enter starts
+    /// a new line.
+    pub fn show(
+        &mut self,
+        ui: &Ui,
+        origin: Pos2,
+        font: FontId,
+        spread_to: Option<f32>,
+    ) -> EntryState {
         let edit_id = Id::unique(("text-entry", self.target));
         let enter_pressed = ui.memory(|memory| memory.has_focus(edit_id))
             && ui.input_mut(|input| {
@@ -56,30 +79,70 @@ impl TextEntry {
             return EntryState::Finished;
         }
 
+        // The canvas already draws the text the way it will be exported, so
+        // the field hides its own glyphs and adds only the caret and selection.
+        // Like the export, it never wraps, so the caret stays on the drawn text.
+        // Original glyphs are usually wider or narrower than the replacement
+        // font, so the letters are spaced out to span them.
+        let mut unwrapped = |ui: &Ui, text: &dyn TextBuffer, _wrap_width: f32| {
+            let text = text.as_str().to_owned();
+            let mut format = TextFormat::simple(font.clone(), Color32::TRANSPARENT);
+            if let Some(width) = spread_to {
+                let natural = ui
+                    .painter()
+                    .layout_no_wrap(text.clone(), font.clone(), Color32::TRANSPARENT)
+                    .size()
+                    .x;
+                let gaps = text.chars().count().saturating_sub(1).max(1) as f32;
+                format.extra_letter_spacing = (width - natural) / gaps;
+            }
+            ui.painter()
+                .layout_job(LayoutJob::single_section(text, format))
+        };
+        let text_width = unwrapped(ui, &self.buffer, f32::INFINITY).size().x;
+        let field = match self.target {
+            EntryTarget::Mark(_) => TextEdit::multiline(&mut self.buffer)
+                .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+                .hint_text("Text"),
+            EntryTarget::Layer(_) => {
+                TextEdit::singleline(&mut self.buffer).hint_text("Replacement text")
+            }
+        }
+        .id(edit_id)
+        .font(font.clone())
+        .layouter(&mut unwrapped)
+        .frame(Frame::NONE)
+        .margin(Margin::ZERO)
+        .desired_rows(1)
+        .desired_width(text_width + 2.0)
+        .clip_text(false);
+
         let response = Area::new(Id::unique("text-entry-area"))
             .order(Order::Foreground)
-            .fixed_pos(position)
-            .constrain(true)
+            .fixed_pos(origin)
+            .constrain(false)
             .show(ui.ctx(), |ui| {
-                Frame::popup(ui.style())
-                    .show(ui, |ui| {
-                        let response = ui.add(
-                            TextEdit::multiline(&mut self.buffer)
-                                .id(edit_id)
-                                .hint_text(hint)
-                                .desired_rows(2)
-                                .desired_width(280.0)
-                                .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter)),
-                        );
-                        ui.weak("Enter to finish, Shift+Enter for a new line");
-                        response
-                    })
-                    .inner
+                let visuals = ui.visuals_mut();
+                visuals.text_cursor.stroke.color = SELECTION_COLOR;
+                // The drawn text must show through the selection.
+                visuals.selection.bg_fill = SELECTION_COLOR.gamma_multiply(0.35);
+                visuals.selection.stroke.color = Color32::TRANSPARENT;
+                ui.add(field)
             })
             .inner;
 
         if !self.focus_requested {
             response.request_focus();
+            // Until the text changes, the canvas shows the original glyphs,
+            // which rarely line up with the replacement font, so a caret among
+            // them would look misplaced. Typing replaces the selection.
+            if let EntryTarget::Layer(_) = self.target
+                && let Some(mut state) = TextEditState::load(ui.ctx(), edit_id)
+            {
+                let all = CCursorRange::select_all_str(&self.buffer);
+                state.cursor.set_char_range(Some(all));
+                state.store(ui.ctx(), edit_id);
+            }
             self.focus_requested = true;
             return EntryState::Editing;
         }
@@ -116,30 +179,19 @@ impl Editor {
     }
 
     pub(super) fn show_text_entry(&mut self, ui: &Ui) {
-        let Some(target) = self.text_entry.as_ref().map(|entry| entry.target) else {
+        let Some(entry) = &mut self.text_entry else {
             return;
         };
-        let (bounds, hint) = match target {
-            EntryTarget::Mark(id) => (self.screen_bounds(ui.ctx(), id), "Text"),
-            EntryTarget::Layer(id) => {
-                let layer = self.document.layer(id).expect("the text layer exists");
-                let bounds =
-                    layers::visible_rect(&self.document, layer).expect("the text layer is visible");
-                (
-                    self.viewport.view().rect_to_screen(bounds),
-                    "Replacement text",
-                )
-            }
-        };
+        let target = entry.target;
+        let (top_left, placement) = text_placement(&self.document, target);
+        let view = self.viewport.view();
+        let origin = view.to_screen(top_left.translate(placement.offset.x, placement.offset.y));
+        let font = FontId::new(view.length_to_screen(placement.em), semibold());
+        let spread_to =
+            original_glyphs(&self.document, target).map(|rect| view.length_to_screen(rect.width()));
 
-        let entry = self.text_entry.as_mut().expect("checked above");
-        match entry.show(ui, bounds.left_bottom() + vec2(0.0, 8.0), hint) {
-            EntryState::Editing => {
-                if let EntryTarget::Mark(id) = target {
-                    let entry = self.text_entry.as_ref().expect("the entry is open");
-                    apply_mark_text(&mut self.document, id, &entry.buffer);
-                }
-            }
+        match entry.show(ui, origin, font, spread_to) {
+            EntryState::Editing => apply_text(&mut self.document, target, &entry.buffer),
             EntryState::Finished => {
                 self.finish_text_entry();
                 ui.ctx().request_repaint();
@@ -151,41 +203,77 @@ impl Editor {
         let Some(entry) = self.text_entry.take() else {
             return;
         };
-        match entry.target {
-            EntryTarget::Mark(id) => {
-                apply_mark_text(&mut self.document, id, &entry.buffer);
-                if entry.buffer.trim().is_empty() {
-                    self.document.remove(id);
-                    self.selection = None;
-                }
-            }
-            EntryTarget::Layer(id) => {
-                let layer = self.document.layer(id).expect("the text layer exists");
-                let LayerKind::Text { text } = &layer.kind else {
-                    unreachable!("only text layers take an entry");
-                };
-                let mut edit = layers::current_edit(&self.document, id);
-                edit.text = (entry.buffer != *text).then_some(entry.buffer);
-                self.document.set_edit(id, edit);
-            }
+        apply_text(&mut self.document, entry.target, &entry.buffer);
+        if let EntryTarget::Mark(id) = entry.target
+            && entry.buffer.trim().is_empty()
+        {
+            self.document.remove(id);
+            self.selection = None;
         }
         self.history.settle(&self.document);
     }
+}
 
-    fn screen_bounds(&mut self, ctx: &Context, id: AnnotationId) -> Rect {
-        let view = self.viewport.view();
-        let annotation = self.document.get(id).expect("the mark being edited exists");
-        let sprite = self.sprites.place(ctx, annotation);
-        view.rect_to_screen(gesture::bounds(annotation, sprite))
+/// Where the canvas still shows a layer's original glyphs, because its text
+/// has not been changed. Image pixels.
+fn original_glyphs(document: &Document, target: EntryTarget) -> Option<Rect> {
+    let EntryTarget::Layer(id) = target else {
+        return None;
+    };
+    if document.edit(id).is_some_and(|edit| edit.text.is_some()) {
+        return None;
+    }
+    let layer = document.layer(id).expect("the text layer exists");
+    layers::visible_rect(document, layer)
+}
+
+/// The top-left corner of the sprite or patch that draws the target's text,
+/// and where the text sits inside it. Image pixels.
+fn text_placement(document: &Document, target: EntryTarget) -> (Point, TextPlacement) {
+    match target {
+        EntryTarget::Mark(id) => {
+            let annotation = document.get(id).expect("the mark being edited exists");
+            let Shape::Text { origin, .. } = &annotation.shape else {
+                unreachable!("only text marks take an entry");
+            };
+            (
+                text_origin(*origin),
+                text_label_placement(&annotation.style),
+            )
+        }
+        EntryTarget::Layer(id) => {
+            let layer = document.layer(id).expect("the text layer exists");
+            let target = layers::visible_rect(document, layer).expect("the text layer is visible");
+            (target.min(), retyped_text_placement(target))
+        }
     }
 }
 
-fn apply_mark_text(document: &mut Document, id: AnnotationId, buffer: &str) {
-    let annotation = document.get_mut(id).expect("the mark being edited exists");
-    let Shape::Text { text: current, .. } = &mut annotation.shape else {
-        unreachable!("only text marks take an entry");
-    };
-    if *current != buffer {
-        buffer.clone_into(current);
+/// Puts the typed text into the document as it is typed, so the canvas shows
+/// what an export would.
+fn apply_text(document: &mut Document, target: EntryTarget, buffer: &str) {
+    match target {
+        EntryTarget::Mark(id) => {
+            let annotation = document.get_mut(id).expect("the mark being edited exists");
+            let Shape::Text { text, .. } = &mut annotation.shape else {
+                unreachable!("only text marks take an entry");
+            };
+            if *text != buffer {
+                buffer.clone_into(text);
+            }
+        }
+        EntryTarget::Layer(id) => {
+            let LayerKind::Text { text } = &document.layer(id).expect("the text layer exists").kind
+            else {
+                unreachable!("only text layers take an entry");
+            };
+            let replacement = (buffer != text).then_some(buffer);
+            if document.edit(id).and_then(|edit| edit.text.as_deref()) == replacement {
+                return;
+            }
+            let mut edit = layers::current_edit(document, id);
+            edit.text = replacement.map(str::to_owned);
+            document.set_edit(id, edit);
+        }
     }
 }

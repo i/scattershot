@@ -1,10 +1,10 @@
 //! The text-bearing pieces of a mark, each rasterized on its own so the editor
 //! can cache it as a texture and the exporter can stamp it onto the image.
 
-use scattershot_core::{Color, Size, Style};
+use scattershot_core::{Color, Point, Size, Style};
 use tiny_skia::{FillRule, IntSize, Paint, PathBuilder, Pixmap, Transform};
 
-use crate::text;
+use crate::text::{self, TextPlacement};
 
 /// Free text in the mark's color on a backdrop that contrasts with it, so it
 /// stays legible over any screenshot. `None` for blank text.
@@ -23,6 +23,19 @@ pub fn text_label_size(text: &str, style: &Style) -> Option<Size> {
     LabelLayout::new(text, style.text_px()).map(|layout| layout.size)
 }
 
+/// Where `text_label` puts the text inside its sprite.
+pub fn text_label_placement(style: &Style) -> TextPlacement {
+    let px = style.text_px();
+    TextPlacement {
+        em: px,
+        offset: label_padding(px),
+    }
+}
+
+fn label_padding(px: f32) -> Point {
+    Point::new(px * 0.4, px * 0.2)
+}
+
 pub(crate) fn label(text: &str, px: f32, foreground: Color, background: Color) -> Option<Pixmap> {
     let layout = LabelLayout::new(text, px)?;
     let Size { width, height } = layout.size;
@@ -39,8 +52,8 @@ pub(crate) fn label(text: &str, px: f32, foreground: Color, background: Color) -
     text::draw(
         &layout.block,
         &mut pixmap,
-        layout.padding_x,
-        layout.padding_y,
+        layout.padding.x,
+        layout.padding.y,
         foreground,
     );
     Some(pixmap)
@@ -48,8 +61,7 @@ pub(crate) fn label(text: &str, px: f32, foreground: Color, background: Color) -
 
 struct LabelLayout {
     block: text::TextBlock,
-    padding_x: f32,
-    padding_y: f32,
+    padding: Point,
     size: Size,
 }
 
@@ -60,10 +72,9 @@ impl LabelLayout {
         }
 
         let block = text::layout(text, px);
-        let padding_x = px * 0.4;
-        let padding_y = px * 0.2;
-        let width = (block.size.width + padding_x * 2.0).ceil() as u32;
-        let height = (block.size.height + padding_y * 2.0).ceil() as u32;
+        let padding = label_padding(px);
+        let width = (block.size.width + padding.x * 2.0).ceil() as u32;
+        let height = (block.size.height + padding.y * 2.0).ceil() as u32;
         let size = IntSize::from_wh(width, height)?;
         // Match Pixmap's RGBA row-width limit without allocating the pixels.
         if size.width() > i32::MAX as u32 / 4 {
@@ -71,8 +82,7 @@ impl LabelLayout {
         }
         Some(Self {
             block,
-            padding_x,
-            padding_y,
+            padding,
             size: Size::new(size.width() as f32, size.height() as f32),
         })
     }
