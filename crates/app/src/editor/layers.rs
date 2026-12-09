@@ -143,7 +143,7 @@ impl Editor {
             return;
         }
         let layer = self.document.layer(id).expect("the selected layer exists");
-        let LayerKind::Text { text } = &layer.kind else {
+        let LayerKind::Text { text, .. } = &layer.kind else {
             return;
         };
         let buffer = self

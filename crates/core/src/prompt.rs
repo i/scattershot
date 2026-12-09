@@ -358,6 +358,7 @@ mod tests {
                     kind: match original_text {
                         Some(text) => LayerKind::Text {
                             text: text.to_owned(),
+                            words: Vec::new(),
                         },
                         None => LayerKind::Region,
                     },
@@ -428,7 +429,10 @@ mod tests {
             Layer {
                 id: LayerId(1),
                 source: label,
-                kind: LayerKind::Text { text: "OK".into() },
+                kind: LayerKind::Text {
+                    text: "OK".into(),
+                    words: Vec::new(),
+                },
                 parent: None,
             },
         ]);

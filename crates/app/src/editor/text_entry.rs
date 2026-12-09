@@ -1,17 +1,24 @@
+use std::ops::Range;
+
 use egui::text::{CCursorRange, LayoutJob, TextFormat};
 use egui::text_edit::TextEditState;
 use egui::{
     Area, Color32, Event, FontId, Frame, Id, Key, KeyboardShortcut, Margin, Modifiers, Order, Pos2,
     TextBuffer, TextEdit, Ui,
 };
-use scattershot_core::{
-    AnnotationId, Document, LayerId, LayerKind, Point, Rect, Shape, text_origin,
+use scattershot_core::{AnnotationId, Document, LayerId, LayerKind, Point, Shape, text_origin};
+use scattershot_render::{
+    TextPlacement, retyped_runs, retyped_text_placement, text_label_placement,
 };
-use scattershot_render::{TextPlacement, retyped_text_placement, text_label_placement};
 
 use super::canvas::SELECTION_COLOR;
 use super::theme::semibold;
 use super::{Editor, Selection, layers};
+use crate::screenshot::Screenshot;
+
+/// Splits a line of text into consecutive byte ranges, each with the width
+/// the canvas draws it at, in screen points.
+type LineRuns<'a> = dyn Fn(&str) -> Vec<(Range<usize>, f32)> + 'a;
 
 #[derive(Clone, Copy, Debug, Hash)]
 pub(super) enum EntryTarget {
@@ -49,16 +56,17 @@ impl TextEntry {
     }
 
     /// Shows the field over the text it edits, its first glyph at `origin`.
-    /// While the canvas still shows a layer's original glyphs, `spread_to`
-    /// is the width they span. Enter finishes, as does anything that takes
-    /// focus away: Escape, or a click elsewhere. In a mark, Shift+Enter starts
-    /// a new line.
+    /// For a layer, `runs` splits a line into consecutive byte ranges with
+    /// the screen width the canvas gives each, since unchanged words keep
+    /// their original glyphs. Enter finishes, as does anything that takes
+    /// focus away: Escape, or a click elsewhere. In a mark, Shift+Enter
+    /// starts a new line.
     pub fn show(
         &mut self,
         ui: &Ui,
         origin: Pos2,
         font: FontId,
-        spread_to: Option<f32>,
+        runs: Option<&LineRuns<'_>>,
     ) -> EntryState {
         let edit_id = Id::unique(("text-entry", self.target));
         let enter_pressed = ui.memory(|memory| memory.has_focus(edit_id))
@@ -83,21 +91,35 @@ impl TextEntry {
         // the field hides its own glyphs and adds only the caret and selection.
         // Like the export, it never wraps, so the caret stays on the drawn text.
         // Original glyphs are usually wider or narrower than the replacement
-        // font, so the letters are spaced out to span them.
+        // font, so each run's letters are spaced out to span what is drawn.
         let mut unwrapped = |ui: &Ui, text: &dyn TextBuffer, _wrap_width: f32| {
-            let text = text.as_str().to_owned();
-            let mut format = TextFormat::simple(font.clone(), Color32::TRANSPARENT);
-            if let Some(width) = spread_to {
+            let text = text.as_str();
+            let format = TextFormat::simple(font.clone(), Color32::TRANSPARENT);
+            let Some(runs) = runs else {
+                return ui
+                    .painter()
+                    .layout_job(LayoutJob::single_section(text.to_owned(), format));
+            };
+            let mut job = LayoutJob::default();
+            for (range, width) in runs(text) {
+                let piece = &text[range];
                 let natural = ui
                     .painter()
-                    .layout_no_wrap(text.clone(), font.clone(), Color32::TRANSPARENT)
+                    .layout_no_wrap(piece.to_owned(), font.clone(), Color32::TRANSPARENT)
                     .size()
                     .x;
-                let gaps = text.chars().count().saturating_sub(1).max(1) as f32;
-                format.extra_letter_spacing = (width - natural) / gaps;
+                // egui spaces out every glyph but the first of the line.
+                let spaced = piece
+                    .chars()
+                    .count()
+                    .saturating_sub(usize::from(job.text.is_empty()));
+                let mut format = format.clone();
+                if spaced > 0 {
+                    format.extra_letter_spacing = (width - natural) / spaced as f32;
+                }
+                job.append(piece, 0.0, format);
             }
-            ui.painter()
-                .layout_job(LayoutJob::single_section(text, format))
+            ui.painter().layout_job(job)
         };
         let text_width = unwrapped(ui, &self.buffer, f32::INFINITY).size().x;
         let field = match self.target {
@@ -183,14 +205,28 @@ impl Editor {
             return;
         };
         let target = entry.target;
-        let (top_left, placement) = text_placement(&self.document, target);
+        let (top_left, placement) = text_placement(&self.document, &self.screenshot, target);
         let view = self.viewport.view();
         let origin = view.to_screen(top_left.translate(placement.offset.x, placement.offset.y));
         let font = FontId::new(view.length_to_screen(placement.em), semibold());
-        let spread_to =
-            original_glyphs(&self.document, target).map(|rect| view.length_to_screen(rect.width()));
+        let layer_line = match target {
+            EntryTarget::Layer(id) => {
+                let layer = self.document.layer(id).expect("the text layer exists");
+                layers::visible_rect(&self.document, layer).map(|rect| (layer, rect))
+            }
+            EntryTarget::Mark(_) => None,
+        };
+        let runs = layer_line.map(|(layer, rect)| {
+            move |text: &str| {
+                retyped_runs(layer, text, rect, placement.em)
+                    .into_iter()
+                    .map(|run| (run.text, view.length_to_screen(run.right - run.left)))
+                    .collect::<Vec<_>>()
+            }
+        });
+        let runs = runs.as_ref().map(|runs| runs as &LineRuns<'_>);
 
-        match entry.show(ui, origin, font, spread_to) {
+        match entry.show(ui, origin, font, runs) {
             EntryState::Editing => apply_text(&mut self.document, target, &entry.buffer),
             EntryState::Finished => {
                 self.finish_text_entry();
@@ -214,22 +250,13 @@ impl Editor {
     }
 }
 
-/// Where the canvas still shows a layer's original glyphs, because its text
-/// has not been changed. Image pixels.
-fn original_glyphs(document: &Document, target: EntryTarget) -> Option<Rect> {
-    let EntryTarget::Layer(id) = target else {
-        return None;
-    };
-    if document.edit(id).is_some_and(|edit| edit.text.is_some()) {
-        return None;
-    }
-    let layer = document.layer(id).expect("the text layer exists");
-    layers::visible_rect(document, layer)
-}
-
 /// The top-left corner of the sprite or patch that draws the target's text,
 /// and where the text sits inside it. Image pixels.
-fn text_placement(document: &Document, target: EntryTarget) -> (Point, TextPlacement) {
+fn text_placement(
+    document: &Document,
+    screenshot: &Screenshot,
+    target: EntryTarget,
+) -> (Point, TextPlacement) {
     match target {
         EntryTarget::Mark(id) => {
             let annotation = document.get(id).expect("the mark being edited exists");
@@ -244,7 +271,14 @@ fn text_placement(document: &Document, target: EntryTarget) -> (Point, TextPlace
         EntryTarget::Layer(id) => {
             let layer = document.layer(id).expect("the text layer exists");
             let target = layers::visible_rect(document, layer).expect("the text layer is visible");
-            (target.min(), retyped_text_placement(target))
+            let placement = retyped_text_placement(
+                screenshot.width,
+                screenshot.height,
+                &screenshot.rgba,
+                layer,
+                target,
+            );
+            (target.min(), placement)
         }
     }
 }
@@ -263,7 +297,8 @@ fn apply_text(document: &mut Document, target: EntryTarget, buffer: &str) {
             }
         }
         EntryTarget::Layer(id) => {
-            let LayerKind::Text { text } = &document.layer(id).expect("the text layer exists").kind
+            let LayerKind::Text { text, .. } =
+                &document.layer(id).expect("the text layer exists").kind
             else {
                 unreachable!("only text layers take an entry");
             };

@@ -226,6 +226,7 @@ fn retyping_a_text_copy_changes_only_the_copy_and_pastes_text_into_the_entry() {
     let mut layer = region();
     layer.kind = LayerKind::Text {
         text: "Original".into(),
+        words: Vec::new(),
     };
     let mut harness = harness(vec![layer]);
     click(&mut harness, 80.0, 60.0);
@@ -415,6 +416,7 @@ fn double_clicking_a_text_layer_retypes_it_with_its_current_text() {
     let mut layer = region();
     layer.kind = LayerKind::Text {
         text: "Original".into(),
+        words: Vec::new(),
     };
     let mut harness = harness(vec![layer]);
     double_click(&mut harness, 80.0, 60.0);
@@ -476,6 +478,7 @@ fn command_click_selects_the_smallest_layer_in_a_widened_selection() {
 fn a_child_of_an_edited_layer_cannot_be_changed() {
     let child = child(LayerKind::Text {
         text: "Locked".into(),
+        words: Vec::new(),
     });
     let mut harness = harness(vec![region(), child]);
     drag_pixels(&mut harness, (50.0, 60.0), (150.0, 60.0));
@@ -645,7 +648,10 @@ fn layers_overlapping_a_moved_layer_do_not_stay_behind() {
 
 fn text_layer(text: &str) -> Layer {
     let mut layer = region();
-    layer.kind = LayerKind::Text { text: text.into() };
+    layer.kind = LayerKind::Text {
+        text: text.into(),
+        words: Vec::new(),
+    };
     layer
 }
 

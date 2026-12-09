@@ -44,6 +44,28 @@ pub(crate) fn em_for_line_height(height: f32) -> f32 {
     height * units_per_em / (font.height_unscaled() + font.line_gap_unscaled())
 }
 
+/// The advance of a space at an em size of `px`.
+pub(crate) fn space_width(px: f32) -> f32 {
+    let font = &*FONT;
+    font.as_scaled(PxScale::from(line_height(px)))
+        .h_advance(font.glyph_id(' '))
+}
+
+/// The rows the glyphs of `text` cover at an em size of `px`, measured from
+/// the top of its block, or `None` when no glyph has ink.
+pub(crate) fn ink_rows(text: &str, px: f32) -> Option<(f32, f32)> {
+    let font = &*FONT;
+    layout(text, px)
+        .glyphs
+        .into_iter()
+        .filter_map(|glyph| font.outline_glyph(glyph))
+        .map(|outline| outline.px_bounds())
+        .map(|bounds| (bounds.min.y, bounds.max.y))
+        .reduce(|(top, bottom), (glyph_top, glyph_bottom)| {
+            (top.min(glyph_top), bottom.max(glyph_bottom))
+        })
+}
+
 /// Lays `text` out at an em size of `px` pixels, breaking at explicit newlines.
 pub fn layout(text: &str, px: f32) -> TextBlock {
     let font = &*FONT;

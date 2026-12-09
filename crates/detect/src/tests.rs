@@ -125,10 +125,17 @@ fn recognized_line_replaces_individual_glyph_outlines() {
     let document = shot.detect(&[TextLine {
         rect: rect(line),
         text: "OOO".into(),
+        words: Vec::new(),
     }]);
     let layers = document.layers();
     let text = find(layers, line);
-    assert_eq!(text.kind, LayerKind::Text { text: "OOO".into() });
+    assert_eq!(
+        text.kind,
+        LayerKind::Text {
+            text: "OOO".into(),
+            words: Vec::new()
+        }
+    );
     assert_eq!(text.source, rect(line));
     assert_eq!(text.parent, Some(find(layers, button).id));
     assert_eq!(layers.len(), 2);
@@ -167,6 +174,7 @@ fn caps_layers_without_discarding_large_controls_or_recognized_text() {
     let document = shot.detect(&[TextLine {
         rect: rect(text),
         text: "Status".into(),
+        words: Vec::new(),
     }]);
     let layers = document.layers();
     assert_eq!(layers.len(), 400);

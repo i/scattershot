@@ -6,7 +6,7 @@ mod surfaces;
 
 use std::cmp::Reverse;
 
-use scattershot_core::{Layer, LayerId, LayerKind, Rect};
+use scattershot_core::{Layer, LayerId, LayerKind, Rect, WordSpan};
 
 use bounds::Bounds;
 
@@ -17,6 +17,8 @@ const MAX_LAYERS: usize = 400;
 pub struct TextLine {
     pub rect: Rect,
     pub text: String,
+    /// One per whitespace-separated word of `text`, or empty when unknown.
+    pub words: Vec<WordSpan>,
 }
 
 /// Detects editable layers from straight, row-major RGBA (`width * height * 4` bytes).
@@ -98,6 +100,7 @@ pub fn detect_layers(width: u32, height: u32, rgba: &[u8], text: &[TextLine]) ->
                 kind: match text {
                     Some(line) => LayerKind::Text {
                         text: line.text.clone(),
+                        words: line.words.clone(),
                     },
                     None => LayerKind::Region,
                 },

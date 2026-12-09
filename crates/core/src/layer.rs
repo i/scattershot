@@ -11,8 +11,17 @@ pub struct LayerId(pub u32);
 pub enum LayerKind {
     /// A box-like area: a button, an icon, a card, a panel.
     Region,
-    /// One line of recognized text.
-    Text { text: String },
+    /// One line of recognized text. `words` has one entry per
+    /// whitespace-separated word of `text`, in order, or is empty when the
+    /// recognizer gave no word positions.
+    Text { text: String, words: Vec<WordSpan> },
+}
+
+/// The columns of the screenshot one recognized word covers, in image pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WordSpan {
+    pub left: f32,
+    pub right: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,7 +57,7 @@ impl LayerEdit {
 
     pub fn changes(&self, layer: &Layer) -> bool {
         let text_changed = match (&self.text, &layer.kind) {
-            (Some(text), LayerKind::Text { text: original }) => text != original,
+            (Some(text), LayerKind::Text { text: original, .. }) => text != original,
             (Some(_), LayerKind::Region) => true,
             (None, _) => false,
         };

@@ -79,7 +79,7 @@ pub fn after(document: &Document, rgba: &[u8]) -> Pixmap {
                 target,
             } => stamp_pixels(
                 &mut pixmap,
-                &retype::draw(image, layer.source, text, target),
+                &retype::draw(image, layer, text, target),
                 target,
                 BlendMode::Source,
             ),

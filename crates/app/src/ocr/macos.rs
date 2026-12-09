@@ -1,13 +1,15 @@
+use std::ops::Range;
+
 use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
-use objc2::AnyThread;
-use objc2::rc::autoreleasepool;
-use objc2_foundation::{NSArray, NSData, NSDictionary};
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::{AnyThread, msg_send};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSRange};
 use objc2_vision::{
-    VNImageRequestHandler, VNRecognizeTextRequest, VNRecognizedTextObservation, VNRequest,
-    VNRequestTextRecognitionLevel,
+    VNImageRequestHandler, VNRecognizeTextRequest, VNRecognizedText, VNRecognizedTextObservation,
+    VNRectangleObservation, VNRequest, VNRequestTextRecognitionLevel,
 };
-use scattershot_core::{Point, Rect};
+use scattershot_core::{Point, Rect, WordSpan};
 use scattershot_detect::TextLine;
 
 use super::OcrError;
@@ -51,18 +53,68 @@ fn text_line(
     width: u32,
     height: u32,
 ) -> Option<TextLine> {
-    let text = observation
-        .topCandidates(1)
-        .firstObject()?
-        .string()
-        .to_string();
+    let candidate = observation.topCandidates(1).firstObject()?;
+    let text = candidate.string().to_string();
     if text.is_empty() {
         return None;
     }
     Some(TextLine {
         rect: pixel_bounds(observation, width, height),
+        words: word_spans(&candidate, &text, width).unwrap_or_default(),
         text,
     })
+}
+
+/// The columns of each whitespace-separated word, or `None` when Vision
+/// cannot box one of them. Vision boxes the whole word even for a range of
+/// one character, so words are the finest unit it locates.
+#[expect(
+    unsafe_code,
+    reason = "Vision's range bounding box is not in the generated bindings"
+)]
+fn word_spans(candidate: &VNRecognizedText, text: &str, width: u32) -> Option<Vec<WordSpan>> {
+    let width = f64::from(width);
+    utf16_words(text)
+        .into_iter()
+        .map(|word| {
+            let range = NSRange::new(word.start, word.len());
+            // SAFETY: `boundingBoxForRange:error:` takes an NSRange and an
+            // error out-pointer and returns a retained rectangle observation.
+            let result: Result<Retained<VNRectangleObservation>, Retained<NSError>> =
+                unsafe { msg_send![candidate, boundingBoxForRange: range, error: _] };
+            // SAFETY: The retained observation is a live VNRectangleObservation.
+            let bounds = unsafe { result.ok()?.boundingBox() };
+            let left = (bounds.origin.x.clamp(0.0, 1.0) * width).floor();
+            let right = ((bounds.origin.x + bounds.size.width).clamp(0.0, 1.0) * width).ceil();
+            (right > left).then_some(WordSpan {
+                left: left as f32,
+                right: right as f32,
+            })
+        })
+        .collect()
+}
+
+/// The UTF-16 ranges of the whitespace-separated words in `text`, as
+/// NSString counts them.
+fn utf16_words(text: &str) -> Vec<Range<usize>> {
+    let mut words = Vec::new();
+    let mut start = None;
+    let mut offset = 0;
+    for character in text.chars() {
+        match (character.is_whitespace(), start) {
+            (true, Some(word_start)) => {
+                words.push(word_start..offset);
+                start = None;
+            }
+            (false, None) => start = Some(offset),
+            _ => {}
+        }
+        offset += character.len_utf16();
+    }
+    if let Some(word_start) = start {
+        words.push(word_start..offset);
+    }
+    words
 }
 
 #[expect(
@@ -138,6 +190,17 @@ mod tests {
         assert!(
             line.rect
                 .contains(origin.translate(width / 2.0, height / 2.0))
+        );
+        // Retyping one word keeps the other's pixels only if both are located.
+        assert_eq!(line.words.len(), 2, "{:?} {:?}", line.rect, line.words);
+        let (save, changes) = (line.words[0], line.words[1]);
+        assert!(
+            line.rect.min().x <= save.left
+                && save.right <= changes.left
+                && changes.right <= line.rect.max().x,
+            "{:?} {:?}",
+            line.rect,
+            line.words
         );
     }
 }

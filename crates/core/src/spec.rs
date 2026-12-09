@@ -102,7 +102,7 @@ impl Spec {
             .map(|(index, (layer, edit))| {
                 let original_text = match &layer.kind {
                     LayerKind::Region => None,
-                    LayerKind::Text { text } => Some(text),
+                    LayerKind::Text { text, .. } => Some(text),
                 };
                 let after = (!edit.removed).then(|| edit.target.into());
                 let text = edit
@@ -239,6 +239,7 @@ mod tests {
                 source: first,
                 kind: LayerKind::Text {
                     text: "Before".to_owned(),
+                    words: Vec::new(),
                 },
                 parent: None,
             },

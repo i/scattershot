@@ -1,8 +1,9 @@
 use scattershot_core::{
-    Color, Document, Layer, LayerEdit, LayerId, LayerKind, Point, Rect, Shape, Style,
+    Color, Document, Layer, LayerEdit, LayerId, LayerKind, Point, Rect, Shape, Style, WordSpan,
 };
 use scattershot_render::{
-    CHANGE_COLOR, Pixmap, after, background_patch, composite, output, retyped_text,
+    CHANGE_COLOR, Pixmap, after, background_patch, composite, output, retyped_runs, retyped_text,
+    retyped_text_placement,
 };
 
 fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
@@ -229,7 +230,10 @@ fn a_retyped_copy_draws_replacement_text_without_erasing_the_original() {
     document.set_layers(vec![Layer {
         id: LayerId(0),
         source: rect(2, 2, 10, 10),
-        kind: LayerKind::Text { text: "I".into() },
+        kind: LayerKind::Text {
+            text: "I".into(),
+            words: Vec::new(),
+        },
         parent: None,
     }]);
     let target = rect(16, 1, 12, 12);
@@ -352,7 +356,10 @@ fn retyped_text_uses_the_source_ink_and_target_dimensions() {
     let layer = Layer {
         id: LayerId(0),
         source: rect(2, 2, 10, 10),
-        kind: LayerKind::Text { text: "I".into() },
+        kind: LayerKind::Text {
+            text: "I".into(),
+            words: Vec::new(),
+        },
         parent: None,
     };
 
@@ -493,4 +500,121 @@ fn comparison_draws_marks_on_the_after_panel_only() {
         pixel(&result, after_x + box_left.0, box_left.1),
         [0, 0, 0, 255]
     );
+}
+
+const IMAGE_WIDTH: u32 = 220;
+const IMAGE_HEIGHT: u32 = 30;
+const LINE: (u32, u32) = (10, 5);
+
+/// A dark screenshot with one line of three "words", each a block of
+/// distinct ink columns, as Vision reported "==> Removing App" with its
+/// arrow misread as "→". Word columns are in screenshot pixels.
+fn misread_line() -> (Vec<[u8; 4]>, Layer) {
+    let background = [40, 40, 40, 255];
+    let width = IMAGE_WIDTH as usize;
+    let mut rgba = vec![background; width * IMAGE_HEIGHT as usize];
+    for (left, right, shade) in [(14, 40, 200), (50, 140, 150), (152, 190, 250)] {
+        for y in 10..20 {
+            for x in (left..right).step_by(2) {
+                rgba[y * width + x] = [shade, 255 - shade, 90, 255];
+            }
+        }
+    }
+    let layer = Layer {
+        id: LayerId(0),
+        source: rect(LINE.0, LINE.1, 200, 20),
+        kind: LayerKind::Text {
+            text: "→ Removing App".into(),
+            words: [(14.0, 40.0), (50.0, 140.0), (152.0, 190.0)]
+                .map(|(left, right)| WordSpan { left, right })
+                .into(),
+        },
+        parent: None,
+    };
+    (rgba, layer)
+}
+
+/// Whether `count` columns of the patch from `at` hold the screenshot's
+/// columns from `from`, over the line's rows.
+fn same_columns(patch: &Pixmap, at: u32, rgba: &[[u8; 4]], from: u32, count: u32) -> bool {
+    (0..20).all(|y| {
+        (0..count).all(|x| {
+            pixel(patch, at + x, y) == rgba[((y + LINE.1) * IMAGE_WIDTH + from + x) as usize]
+        })
+    })
+}
+
+#[test]
+fn retyping_one_word_keeps_the_original_pixels_of_the_words_around_it() {
+    let (rgba, layer) = misread_line();
+    let target = layer.source;
+
+    let result = retyped_text(
+        IMAGE_WIDTH,
+        IMAGE_HEIGHT,
+        rgba.as_flattened(),
+        &layer,
+        "→ Removed App",
+        target,
+    );
+
+    // The misread arrow keeps its pixels instead of being drawn as "→".
+    assert!(same_columns(&result, 0, &rgba, 10, 30));
+    // "App" keeps its pixels too, wherever the new middle word left it.
+    let em = retyped_text_placement(
+        IMAGE_WIDTH,
+        IMAGE_HEIGHT,
+        rgba.as_flattened(),
+        &layer,
+        target,
+    )
+    .em;
+    let runs = retyped_runs(&layer, "→ Removed App", target, em);
+    let last = runs.last().unwrap();
+    assert_eq!(last.text, "→ Removed ".len().."→ Removed App".len());
+    let at = last.left as u32;
+    assert!(at + 58 <= 200, "App stays inside the layer");
+    assert!(same_columns(&result, at, &rgba, 152, 58));
+}
+
+#[test]
+fn appending_a_word_keeps_every_original_word() {
+    let (rgba, layer) = misread_line();
+    let text = "→ Removing App now";
+
+    let result = retyped_text(
+        IMAGE_WIDTH,
+        IMAGE_HEIGHT,
+        rgba.as_flattened(),
+        &layer,
+        text,
+        layer.source,
+    );
+
+    assert!(same_columns(&result, 0, &rgba, 10, 180));
+}
+
+#[test]
+fn retyped_runs_cover_the_whole_replacement_in_order() {
+    let (_, layer) = misread_line();
+    for text in [
+        "→ Removed App",
+        "Removed App",
+        "→ Removing",
+        "→ Removing App now",
+        "→ App",
+        "Totally different",
+        "  ",
+        "→ Removing App",
+    ] {
+        let mut end = (0, 0.0f32);
+        for run in &retyped_runs(&layer, text, layer.source, 16.0) {
+            // Kept pixels start on a whole column.
+            assert_eq!(run.text.start, end.0, "{text:?}");
+            assert!((run.left - end.1).abs() <= 0.5, "{text:?}");
+            assert!(run.right >= run.left, "{text:?}");
+            end = (run.text.end, run.right);
+        }
+        assert_eq!(end.0, text.len(), "{text:?}");
+    }
 }

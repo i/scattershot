@@ -345,6 +345,7 @@ mod tests {
             Layer {
                 kind: LayerKind::Text {
                     text: "Save".into(),
+                    words: Vec::new(),
                 },
                 ..layer(1, Some(0), 10.0, 20.0)
             },

@@ -15,7 +15,7 @@ pub use annotation::{Annotation, AnnotationId, Shape, Style};
 pub use color::Color;
 pub use document::{Document, Snapshot};
 pub use geometry::{Point, Rect, Size, distance_to_segment};
-pub use layer::{Layer, LayerEdit, LayerId, LayerKind, change_label};
+pub use layer::{Layer, LayerEdit, LayerId, LayerKind, WordSpan, change_label};
 pub use layout::{ArrowGeometry, arrow_geometry, smooth_stroke, text_origin};
 pub use prompt::{SavedFiles, prompt_markdown};
 pub use spec::{ChangeSpec, ImageSpec, LayerSpec, MarkSpec, PixelPoint, PixelRect, Spec, TextSpec};
