@@ -4,7 +4,7 @@ use egui::{
     CentralPanel, Context, CursorIcon, Frame, Ui, ViewportBuilder, ViewportCommand, ViewportId,
 };
 
-use super::platform;
+use super::{CaptureDisplay, platform};
 use crate::capture::Capture;
 use crate::crop::{Crop, CropOutcome};
 
@@ -73,7 +73,7 @@ impl Overlay {
         self.applied_cursor = None;
     }
 
-    pub(super) fn ui(&mut self, ui: &mut Ui) -> Option<CropOutcome> {
+    pub(super) fn ui(&mut self, ui: &mut Ui) -> Option<(CropOutcome, CaptureDisplay)> {
         let first_paint = !self.displays[0].painted;
         if !first_paint {
             self.check_focus(ui.ctx());
@@ -94,8 +94,15 @@ impl Overlay {
                         }
                         outcome
                     });
-            if outcome.is_some() {
-                return outcome;
+            if let Some(outcome) = outcome {
+                let display = &self.crop.displays()[index];
+                return Some((
+                    outcome,
+                    CaptureDisplay {
+                        origin: display.origin,
+                        scale: display.scale,
+                    },
+                ));
             }
         }
         if first_paint {

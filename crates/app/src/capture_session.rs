@@ -14,13 +14,13 @@ mod tests;
 use std::io::Write;
 use std::path::PathBuf;
 
-use egui::{Context, Ui, ViewportBuilder, ViewportCommand, ViewportId};
-use scattershot_core::Document;
+use egui::{Context, Pos2, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, vec2};
+use scattershot_core::{Document, Point};
 
 use crate::capture::{self, Capture, CaptureError};
 use crate::clipboard::SystemClipboard;
 use crate::crop::CropOutcome;
-use crate::editor::Editor;
+use crate::editor::{self, Editor};
 use crate::export;
 use crate::screenshot::Screenshot;
 
@@ -45,10 +45,7 @@ pub fn run(out: PathBuf) -> Result<(), String> {
     result
 }
 
-/// What every window is cleared to before egui paints it. eframe's default
-/// is a translucent near-black, which shows as a black square or screen
-/// wherever a transparent window has not drawn yet. Editors cover their
-/// whole window, so they are unaffected.
+/// Transparent windows must not show a black rectangle before their first paint.
 pub(crate) const TRANSPARENT: [f32; 4] = [0.0; 4];
 
 pub(crate) fn options(activate_on_launch: bool) -> eframe::NativeOptions {
@@ -66,30 +63,73 @@ pub(crate) fn configure_context(ctx: &Context) {
     ctx.options_mut(|options| options.zoom_with_keyboard = false);
 }
 
-pub(crate) fn editor_viewport(title: &str) -> ViewportBuilder {
-    ViewportBuilder::default()
-        .with_title(title)
-        .with_inner_size([1280.0, 860.0])
-        .with_min_inner_size([640.0, 400.0])
-        .with_fullsize_content_view(true)
-        .with_title_shown(false)
-        .with_titlebar_shown(false)
-        .with_titlebar_buttons_shown(true)
+#[derive(Clone, Copy)]
+struct CaptureDisplay {
+    origin: Point,
+    scale: f32,
 }
 
-pub(crate) fn editor_titlebar_height(ui: &Ui) -> Option<f32> {
-    let (native_height, installed_toolbar) = ui.input(|input| {
-        input
-            .viewport()
-            .title
-            .as_deref()
-            .and_then(platform::editor_titlebar_height)
-    })?;
-    if installed_toolbar {
-        // AppKit can finish updating its layout rect after this paint.
-        ui.ctx().request_repaint();
+struct EditorScreen {
+    origin: Pos2,
+    visible_size: Vec2,
+    scale: f32,
+}
+
+fn editor_window_size(image_px: Vec2, scale: f32, visible_size: Vec2) -> (Vec2, Vec2, f32) {
+    let limit = (visible_size * 0.9).floor();
+    let minimum = vec2(editor::minimum_width(limit.x), 240.0_f32.min(limit.y));
+    let chrome = vec2(0.0, editor::initial_chrome_height(minimum.x));
+    let image_points = image_px / scale;
+    let zoom = editor::fit_ratio(image_points, limit - chrome);
+    let size = (image_points * zoom + Vec2::splat(2.0 * editor::FIT_MARGIN) + chrome)
+        .ceil()
+        .max(minimum)
+        .min(limit);
+    (size, minimum, zoom)
+}
+
+pub(crate) fn file_editor_viewport(title: &str, screenshot: &Screenshot) -> ViewportBuilder {
+    editor_viewport(title, screenshot, None)
+}
+
+fn editor_viewport(
+    title: &str,
+    screenshot: &Screenshot,
+    display: Option<CaptureDisplay>,
+) -> ViewportBuilder {
+    let screen = platform::editor_screen(display.map(|display| display.origin));
+    let scale = display.map_or_else(
+        || screen.as_ref().map_or(1.0, |screen| screen.scale),
+        |display| display.scale,
+    );
+    let visible_size = screen
+        .as_ref()
+        .map_or(vec2(1440.0, 960.0), |screen| screen.visible_size);
+    let (size, minimum, _) = editor_window_size(
+        vec2(screenshot.width as f32, screenshot.height as f32),
+        scale,
+        visible_size,
+    );
+    let mut builder = ViewportBuilder::default()
+        .with_title(title)
+        .with_inner_size(size)
+        .with_min_inner_size(minimum)
+        .with_transparent(cfg!(target_os = "macos"))
+        .with_fullsize_content_view(true)
+        .with_titlebar_shown(false)
+        .with_titlebar_buttons_shown(true);
+    if let Some(screen) = screen {
+        builder = builder.with_position(screen.origin + (screen.visible_size - size) / 2.0);
     }
-    (native_height > 0.0).then(|| native_height / ui.ctx().zoom_factor())
+    builder
+}
+
+pub(crate) fn prepare_editor(ui: &Ui) {
+    ui.input(|input| {
+        if let Some(title) = input.viewport().title.as_deref() {
+            platform::prepare_editor(title);
+        }
+    });
 }
 
 struct OneShot<'a> {
@@ -163,10 +203,10 @@ impl Session {
     pub(crate) fn ui(&mut self, ui: &mut Ui) -> Result<(), String> {
         let mut result = Ok(());
         if let Some(overlay) = &mut self.overlay
-            && let Some(outcome) = overlay.ui(ui)
+            && let Some((outcome, display)) = overlay.ui(ui)
         {
             overlay.hide(ui.ctx());
-            result = self.finish(outcome);
+            result = self.finish(outcome, display);
         }
         if !self.editors.is_empty() {
             result = result.and(self.update_policy(true));
@@ -182,14 +222,18 @@ impl Session {
         result
     }
 
-    fn finish(&mut self, outcome: CropOutcome) -> Result<(), String> {
+    fn finish(&mut self, outcome: CropOutcome, display: CaptureDisplay) -> Result<(), String> {
         self.overlay = None;
         match outcome {
             CropOutcome::Edit(screenshot) => {
                 let id = ViewportId::from_hash_of(("scattershot-editor", self.next_editor));
                 self.next_editor += 1;
-                self.editors
-                    .push(EditorWindow::new(id, screenshot, self.save_root.clone()));
+                self.editors.push(EditorWindow::new(
+                    id,
+                    screenshot,
+                    self.save_root.clone(),
+                    display,
+                ));
                 Ok(())
             }
             CropOutcome::Copy(screenshot) => copy(&screenshot),
@@ -213,8 +257,17 @@ struct EditorWindow {
 }
 
 impl EditorWindow {
-    fn new(id: ViewportId, screenshot: Screenshot, save_root: PathBuf) -> Self {
-        let viewport = editor_viewport(&format!("Scattershot - {}", screenshot.name));
+    fn new(
+        id: ViewportId,
+        screenshot: Screenshot,
+        save_root: PathBuf,
+        display: CaptureDisplay,
+    ) -> Self {
+        let viewport = editor_viewport(
+            &format!("Scattershot - {}", screenshot.name),
+            &screenshot,
+            Some(display),
+        );
         Self {
             id,
             viewport,
@@ -227,6 +280,7 @@ impl EditorWindow {
             if ui.input(|input| input.viewport().close_requested()) {
                 return false;
             }
+            prepare_editor(ui);
             self.editor.ui(ui);
             true
         })

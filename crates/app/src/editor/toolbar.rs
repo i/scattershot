@@ -1,9 +1,8 @@
 use std::sync::LazyLock;
 
 use egui::{
-    Align2, Color32, Context, FontId, Frame, Id, KeyboardShortcut, Margin, PointerButton, Popup,
-    PopupCloseBehavior, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, ViewportCommand,
-    WidgetInfo, vec2,
+    Align2, Color32, Context, FontId, Id, KeyboardShortcut, Popup, PopupCloseBehavior, Pos2, Rect,
+    Response, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use scattershot_core::Color;
@@ -14,9 +13,9 @@ use super::shortcuts::{COPY_AND_FINISH, REDO, SAVE, UNDO};
 use super::theme::{ACCENT, CORNER_RADIUS, icon_font, semibold};
 use super::tool::{ShapeKind, Tool};
 
-const CHROME: Color32 = Color32::from_rgb(43, 43, 45);
+const CHROME: Color32 = Color32::from_black_alpha(96);
 
-const DIVIDER: Color32 = Color32::from_gray(65);
+const DIVIDER: Color32 = Color32::from_rgba_premultiplied(54, 54, 54, 54);
 
 const SELECTED: Color32 = Color32::from_rgb(68, 73, 84);
 
@@ -24,30 +23,42 @@ const HOVERED: Color32 = Color32::from_gray(57);
 
 const PRESSED: Color32 = Color32::from_gray(73);
 
-const INK: Color32 = Color32::from_gray(214);
+const INK: Color32 = Color32::from_gray(232);
 
-const MUTED: Color32 = Color32::from_gray(142);
+const MUTED: Color32 = Color32::from_gray(184);
 
 const CELL_SIZE: f32 = 28.0;
 
-const DEFAULT_ROW_HEIGHT: f32 = 44.0;
+const EDGE_INSET: f32 = 12.0;
 
-const HORIZONTAL_MARGIN: i8 = 8;
+const CAPSULE_PADDING: f32 = 8.0;
 
-const WRAPPED_ROW_BOTTOM_MARGIN: f32 = 6.0;
+const ROW_PADDING: f32 = 6.0;
+
+const ROW_SPACING: f32 = 4.0;
 
 const CONTROL_SPACING: f32 = 2.0;
 
 const COPY_WIDTH: f32 = 66.0;
 
-const ACTION_GROUP_WIDTH: f32 = 3.0 * CELL_SIZE + COPY_WIDTH + 3.0 * CONTROL_SPACING;
+const CELL_STEP: f32 = CELL_SIZE + CONTROL_SPACING;
 
-const TRAFFIC_LIGHT_GAP: f32 = if cfg!(target_os = "macos") { 70.0 } else { 0.0 };
+const DIVIDER_WIDTH: f32 = 3.0;
 
-const TITLE_WIDTH: f32 = 84.0;
+const DIVIDER_STEP: f32 = DIVIDER_WIDTH + CONTROL_SPACING;
 
-// Leave room for the shape toggle and a full recent palette before putting style controls inline.
-const INLINE_STYLE_WIDTH: f32 = 880.0;
+const TOOLS_SPAN: f32 = Tool::ALL.len() as f32 * CELL_STEP + DIVIDER_STEP;
+
+const STYLES_SPAN: f32 = (1.0 + SIZES.len() as f32) * CELL_STEP + DIVIDER_STEP;
+
+const ACTIONS_SPAN: f32 = 3.0 * CELL_STEP + COPY_WIDTH + CONTROL_SPACING;
+
+const SHAPE_SPAN: f32 = 2.0 * CELL_STEP;
+
+pub(super) const WRAP_MIN_WIDTH: f32 =
+    TOOLS_SPAN + SHAPE_SPAN + DIVIDER_STEP + ACTIONS_SPAN + 2.0 * (EDGE_INSET + CAPSULE_PADDING);
+
+pub(super) const INLINE_MIN_WIDTH: f32 = WRAP_MIN_WIDTH + STYLES_SPAN + DIVIDER_STEP;
 
 const RECENT_COLOR_LIMIT: usize = 5;
 
@@ -61,25 +72,16 @@ static COLOR_PICKER_ID: LazyLock<Id> = LazyLock::new(|| Id::unique("editor_color
 /// Stroke widths on offer, as multiples of the screenshot's default.
 const SIZES: [(&str, f32, f32); 3] = [("S", 0.6, 2.0), ("M", 1.0, 3.0), ("L", 1.6, 4.0)];
 
-pub(super) fn frame() -> Frame {
-    Frame::new()
-        .fill(CHROME)
-        .inner_margin(Margin::symmetric(HORIZONTAL_MARGIN, 0))
+fn style_is_inline(width: f32, recent_colors: usize) -> bool {
+    width >= INLINE_MIN_WIDTH + recent_colors as f32 * CELL_STEP
 }
 
-pub(super) fn row_height(ui: &Ui) -> f32 {
-    crate::capture_session::editor_titlebar_height(ui)
-        .unwrap_or(DEFAULT_ROW_HEIGHT)
-        .max(CELL_SIZE)
-}
-
-pub(super) fn height(ui: &Ui, row_height: f32) -> f32 {
-    let inner_width = ui.available_width() - 2.0 * f32::from(HORIZONTAL_MARGIN);
-    if inner_width < INLINE_STYLE_WIDTH {
-        // Reserve the second row before painting so the panel doesn't clip it on resize.
-        row_height + ui.spacing().item_spacing.y + CELL_SIZE + WRAPPED_ROW_BOTTOM_MARGIN
+pub(super) fn height(width: f32, recent_colors: usize) -> f32 {
+    let base_height = CELL_SIZE + 4.0 * ROW_PADDING;
+    if style_is_inline(width, recent_colors) {
+        base_height
     } else {
-        row_height
+        base_height + CELL_SIZE + ROW_SPACING
     }
 }
 
@@ -87,16 +89,40 @@ pub(super) fn color_picker_open(ctx: &Context) -> bool {
     Popup::is_id_open(ctx, *COLOR_PICKER_ID)
 }
 
-pub(super) fn show(editor: &mut Editor, ui: &mut Ui, row_height: f32) {
-    ui.spacing_mut().item_spacing.x = CONTROL_SPACING;
+pub(super) fn show(editor: &mut Editor, ui: &mut Ui) {
+    let recent = editor.recent_colors.len();
+    let width = ui.available_width();
+    let inline = style_is_inline(width, recent);
+    let shapes = matches!(editor.tool, Tool::Outline | Tool::Filled);
+    let tools_span = TOOLS_SPAN + if shapes { SHAPE_SPAN } else { 0.0 };
+    let styles_span = STYLES_SPAN + recent as f32 * CELL_STEP;
+    let primary_span = tools_span + DIVIDER_STEP + ACTIONS_SPAN;
+    let capsule_span = if inline {
+        primary_span + styles_span + DIVIDER_STEP
+    } else {
+        primary_span.max(styles_span)
+    };
+    let capsule_width = (capsule_span - CONTROL_SPACING + 2.0 * CAPSULE_PADDING)
+        .min((width - 2.0 * EDGE_INSET).max(1.0));
+    let capsule = Rect::from_min_size(
+        pos2(
+            ui.max_rect().center().x - capsule_width / 2.0,
+            ui.cursor().top() + ROW_PADDING,
+        ),
+        vec2(capsule_width, height(width, recent) - 2.0 * ROW_PADDING),
+    );
+    ui.painter().rect(
+        capsule,
+        12.0,
+        CHROME,
+        Stroke::new(1.0, Color32::from_white_alpha(20)),
+        StrokeKind::Inside,
+    );
+    let mut ui = ui
+        .new_child(UiBuilder::new().max_rect(capsule.shrink2(vec2(CAPSULE_PADDING, ROW_PADDING))));
+    ui.spacing_mut().item_spacing = vec2(CONTROL_SPACING, ROW_SPACING);
     ui.spacing_mut().interact_size.y = CELL_SIZE;
-    let inline_style = ui.available_width() >= INLINE_STYLE_WIDTH;
-    let row_padding = (row_height - CELL_SIZE) / 2.0;
-    let traffic_light_gap = TRAFFIC_LIGHT_GAP / ui.ctx().zoom_factor();
-    ui.add_space(row_padding);
     ui.horizontal(|ui| {
-        ui.add_space(traffic_light_gap);
-        title(ui);
         for tool in [Tool::Select, Tool::Layers] {
             show_tool(editor, ui, tool);
         }
@@ -106,51 +132,22 @@ pub(super) fn show(editor: &mut Editor, ui: &mut Ui, row_height: f32) {
                 show_tool(editor, ui, tool);
             }
         }
-        if matches!(editor.tool, Tool::Outline | Tool::Filled) {
+        if shapes {
             shape_toggle(ui, &mut editor.shape_kind);
         }
-        if inline_style {
+        if inline {
             divider(ui);
             style_controls(editor, ui);
         }
-        let empty_width = ui.available_width() - ACTION_GROUP_WIDTH - CONTROL_SPACING;
-        if empty_width > 0.0 {
-            titlebar_hit_area(ui, empty_width);
-        }
+        divider(ui);
         actions(editor, ui);
     });
-    if !inline_style {
-        ui.add_space(row_padding);
+    if !inline {
         ui.horizontal(|ui| {
-            ui.add_space(traffic_light_gap + TITLE_WIDTH + CONTROL_SPACING);
+            ui.add_space(((capsule_span - styles_span) / 2.0).max(0.0));
             style_controls(editor, ui);
         });
     }
-}
-
-fn title(ui: &mut Ui) {
-    let response = titlebar_hit_area(ui, TITLE_WIDTH);
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, "Scattershot"));
-    paint_text(
-        ui,
-        response.rect.left_center(),
-        Align2::LEFT_CENTER,
-        "Scattershot",
-        FontId::new(14.0, semibold()),
-        INK,
-    );
-}
-
-fn titlebar_hit_area(ui: &mut Ui, width: f32) -> Response {
-    let (_, response) = ui.allocate_exact_size(vec2(width, CELL_SIZE), Sense::click_and_drag());
-    if response.double_clicked_by(PointerButton::Primary) {
-        let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
-        ui.ctx()
-            .send_viewport_cmd(ViewportCommand::Maximized(!maximized));
-    } else if response.drag_started_by(PointerButton::Primary) {
-        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-    }
-    response
 }
 
 fn show_tool(editor: &mut Editor, ui: &mut Ui, tool: Tool) {
@@ -293,7 +290,7 @@ fn shape_toggle(ui: &mut Ui, kind: &mut ShapeKind) {
 }
 
 fn divider(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(3.0, CELL_SIZE), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(DIVIDER_WIDTH, CELL_SIZE), Sense::hover());
     let center = rect.center();
     ui.painter().vline(
         center.x,

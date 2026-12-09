@@ -1,7 +1,15 @@
 use egui::{Pos2, Rect, Response, Ui, Vec2, vec2};
 use scattershot_core::{Point, Size};
 
-const FIT_MARGIN: f32 = 24.0;
+pub(crate) const FIT_MARGIN: f32 = 36.0;
+
+pub(crate) fn fit_ratio(image_points: Vec2, canvas_size: Vec2) -> f32 {
+    let room = (canvas_size - Vec2::splat(FIT_MARGIN * 2.0)).max(Vec2::splat(1.0));
+    (room.x / image_points.x)
+        .min(room.y / image_points.y)
+        .min(1.0)
+}
+
 const MIN_SCALE: f32 = 0.02;
 const MAX_SCALE: f32 = 32.0;
 
@@ -92,11 +100,9 @@ impl View {
     /// The whole image centered in `canvas`, magnified to at most one image
     /// pixel per physical pixel, so a screenshot never opens blurrier than it is.
     fn fit(image: Size, canvas: Rect, pixels_per_point: f32) -> Self {
-        let room = (canvas.size() - Vec2::splat(FIT_MARGIN * 2.0)).max(Vec2::splat(1.0));
-        let scale = (room.x / image.width)
-            .min(room.y / image.height)
-            .min(1.0 / pixels_per_point);
-        let size = vec2(image.width, image.height) * scale;
+        let image_px = vec2(image.width, image.height);
+        let scale = fit_ratio(image_px / pixels_per_point, canvas.size()) / pixels_per_point;
+        let size = image_px * scale;
         Self {
             scale,
             origin: canvas.center() - size / 2.0,

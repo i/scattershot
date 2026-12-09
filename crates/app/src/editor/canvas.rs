@@ -23,21 +23,15 @@ const HALO_WIDTH: f32 = 6.0;
 const GUIDE_COLOR: Color32 = Color32::from_rgb(255, 46, 154);
 
 impl Editor {
-    pub(super) fn paint(
-        &mut self,
-        ctx: &Context,
-        painter: &Painter,
-        rect: Rect,
-        hover: Option<Point>,
-    ) {
+    pub(super) fn paint(&mut self, ctx: &Context, painter: &Painter, hover: Option<Point>) {
         let view = self.viewport.view();
-        painter.rect_filled(rect, 0.0, super::theme::SURROUND);
         let image =
             scattershot_core::Rect::from_origin_size(Point::default(), self.document.size());
-        painter.rect_stroke(
+        painter.rect(
             view.rect_to_screen(image),
             0.0,
-            Stroke::new(1.0, Color32::from_gray(65)),
+            Color32::from_gray(24),
+            Stroke::new(1.0, Color32::from_white_alpha(50)),
             StrokeKind::Outside,
         );
         let resizing = match &self.gesture {

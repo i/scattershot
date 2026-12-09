@@ -7,7 +7,11 @@ pub(super) const ACCENT: Color32 = Color32::from_rgb(10, 132, 255);
 
 pub(super) const CORNER_RADIUS: u8 = 6;
 
-pub(super) const SURROUND: Color32 = Color32::from_rgb(30, 30, 31);
+pub(super) const SURROUND: Color32 = if cfg!(target_os = "macos") {
+    Color32::from_black_alpha(89)
+} else {
+    Color32::from_rgb(30, 30, 31)
+};
 
 const INTER_REGULAR: &str = "Inter Regular";
 
@@ -57,7 +61,7 @@ pub(crate) fn install_fonts(ctx: &Context) {
         style.visuals.selection.bg_fill = ACCENT;
         style.visuals.panel_fill = SURROUND;
         style.visuals.window_fill = Color32::from_gray(46);
-        style.visuals.weak_text_color = Some(Color32::from_gray(150));
+        style.visuals.weak_text_color = Some(Color32::from_gray(202));
         style.visuals.window_corner_radius = CORNER_RADIUS.into();
         style.visuals.menu_corner_radius = CORNER_RADIUS.into();
     });

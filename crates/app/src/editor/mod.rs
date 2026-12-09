@@ -26,11 +26,14 @@ mod tests;
 
 pub(crate) use self::theme::install_fonts;
 
+pub(crate) use self::view::{FIT_MARGIN, fit_ratio};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{
-    Align, CentralPanel, FontId, Frame, Layout, Margin, Panel, Role, Sense, Ui, WidgetInfo,
+    Align, CentralPanel, FontId, Frame, Layout, Margin, Panel, Role, Sense, Ui, ViewportCommand,
+    WidgetInfo, vec2,
 };
 use scattershot_core::{AnnotationId, Color, Document, LayerId, Style};
 
@@ -45,6 +48,22 @@ use self::tool::{ShapeKind, Tool};
 use self::view::Viewport;
 use crate::clipboard::SystemClipboard;
 use crate::screenshot::Screenshot;
+
+const HEADER_HEIGHT: f32 = if cfg!(target_os = "macos") { 28.0 } else { 0.0 };
+
+const STATUS_HEIGHT: f32 = 24.0;
+
+pub(crate) fn minimum_width(screen_limit: f32) -> f32 {
+    if screen_limit >= toolbar::INLINE_MIN_WIDTH {
+        toolbar::INLINE_MIN_WIDTH
+    } else {
+        toolbar::WRAP_MIN_WIDTH.min(screen_limit)
+    }
+}
+
+pub(crate) fn initial_chrome_height(width: f32) -> f32 {
+    HEADER_HEIGHT + toolbar::height(width, 0) + STATUS_HEIGHT
+}
 
 #[derive(Debug, PartialEq, Eq)]
 enum Selection {
@@ -119,18 +138,35 @@ impl Editor {
             self.status = status;
         }
         shortcuts::handle(self, ui);
-        let row_height = toolbar::row_height(ui);
+        ui.painter()
+            .rect_filled(ui.max_rect(), 0.0, theme::SURROUND);
+        if HEADER_HEIGHT > 0.0 {
+            Panel::top("header")
+                .exact_size(HEADER_HEIGHT)
+                .show_separator_line(false)
+                .frame(Frame::NONE)
+                .show(ui, |ui| {
+                    // The title is native; forward drags that land on full-size content.
+                    if ui
+                        .allocate_response(vec2(ui.available_width(), HEADER_HEIGHT), Sense::drag())
+                        .drag_started()
+                    {
+                        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+                    }
+                });
+        }
         Panel::top("toolbar")
-            .exact_size(toolbar::height(ui, row_height))
-            .frame(toolbar::frame())
-            .show(ui, |ui| toolbar::show(self, ui, row_height));
-        Panel::bottom("status")
+            .exact_size(toolbar::height(
+                ui.available_width(),
+                self.recent_colors.len(),
+            ))
             .show_separator_line(false)
-            .frame(
-                Frame::new()
-                    .fill(theme::SURROUND)
-                    .inner_margin(Margin::symmetric(10, 5)),
-            )
+            .frame(Frame::NONE)
+            .show(ui, |ui| toolbar::show(self, ui));
+        Panel::bottom("status")
+            .exact_size(STATUS_HEIGHT)
+            .show_separator_line(false)
+            .frame(Frame::new().inner_margin(Margin::symmetric(10, 0)))
             .show(ui, |ui| self.status_bar(ui));
         CentralPanel::no_frame().show(ui, |ui| self.canvas(ui));
         self.sprites.end_frame();
@@ -138,6 +174,7 @@ impl Editor {
 
     fn status_bar(&self, ui: &mut Ui) {
         ui.style_mut().override_font_id = Some(FontId::proportional(11.0));
+        ui.spacing_mut().interact_size.y = STATUS_HEIGHT;
         ui.horizontal(|ui| {
             let lock_reason = (self.status != layers::OVERLAPPING_SELECTION)
                 .then(|| self.layer_lock_reason())
@@ -185,7 +222,7 @@ impl Editor {
         let hover = response
             .hover_pos()
             .map(|pointer| self.viewport.view().to_image(pointer));
-        self.paint(ctx, &ui.painter_at(rect), rect, hover);
+        self.paint(ctx, &ui.painter_at(rect), hover);
         if response.hovered() {
             ctx.set_cursor_icon(self.tool.cursor());
         }

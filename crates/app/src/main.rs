@@ -41,7 +41,7 @@ fn edit(image: &Path, out: PathBuf) -> ExitCode {
 fn open_editor(screenshot: Screenshot, out: PathBuf) -> eframe::Result {
     let title = format!("Scattershot - {}", screenshot.name);
     let options = eframe::NativeOptions {
-        viewport: capture_session::editor_viewport(&title),
+        viewport: capture_session::file_editor_viewport(&title, &screenshot),
         ..Default::default()
     };
     eframe::run_native(
@@ -71,7 +71,12 @@ struct EditorApp {
 }
 
 impl eframe::App for EditorApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        capture_session::TRANSPARENT
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        capture_session::prepare_editor(ui);
         self.editor.ui(ui);
     }
 }

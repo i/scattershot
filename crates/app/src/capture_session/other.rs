@@ -1,3 +1,7 @@
+use scattershot_core::Point;
+
+use super::EditorScreen;
+
 pub(super) fn configure_event_loop(
     _options: &mut eframe::NativeOptions,
     _activate_on_launch: bool,
@@ -14,9 +18,11 @@ pub(super) fn overlay_is_key(_title: &str) -> bool {
     true
 }
 
-pub(super) fn editor_titlebar_height(_title: &str) -> Option<(f32, bool)> {
+pub(super) fn editor_screen(_origin: Option<Point>) -> Option<EditorScreen> {
     None
 }
+
+pub(super) fn prepare_editor(_title: &str) {}
 
 pub(super) fn set_regular_policy(_regular: bool) -> Result<(), String> {
     Ok(())

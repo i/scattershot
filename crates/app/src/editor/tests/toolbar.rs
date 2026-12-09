@@ -33,14 +33,7 @@ fn toolbar_tools_and_stroke_sizes_share_square_cells_with_inset_keys() {
     let mut harness = harness();
     harness.set_size(vec2(1280.0, 860.0)).run();
     let size_cell = harness.get_by_label("M").rect();
-    for label in [
-        "Scattershot",
-        "Color picker",
-        "Undo",
-        "Redo",
-        "Save",
-        "Copy",
-    ] {
+    for label in ["Color picker", "Undo", "Redo", "Save", "Copy"] {
         let cell = harness.get_by_label(label).rect();
         assert_eq!(cell.center().y, size_cell.center().y, "{label} is off-row");
     }
@@ -69,6 +62,24 @@ fn toolbar_tools_and_stroke_sizes_share_square_cells_with_inset_keys() {
             "{key} is not inset in the bottom-right of {tool:?}: {key_bounds:?} in {cell:?}"
         );
     }
+}
+
+#[test]
+fn clicking_a_tool_in_the_body_does_not_use_the_header() {
+    let mut harness = harness();
+    let arrow = harness.get_by_label("Arrow").rect();
+    let canvas = harness.get_by_label("Screenshot").rect();
+    let header_inset = if cfg!(target_os = "macos") {
+        36.0
+    } else {
+        16.0
+    };
+    assert!(arrow.top() >= harness.ctx.content_rect().top() + header_inset);
+    assert!(arrow.bottom() < canvas.top());
+
+    harness.get_by_label("Arrow").click();
+    harness.run();
+    assert_eq!(harness.state().tool, Tool::Arrow);
 }
 
 #[test]
@@ -162,22 +173,20 @@ fn toolbar_picker_remembers_the_chosen_color_and_a_recent_swatch_restyles_the_ma
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn dragging_empty_titlebar_space_requests_a_window_move_but_dragging_a_tool_does_not() {
     let mut harness = harness();
     harness.set_size(vec2(1280.0, 860.0)).run();
-    let from = empty_titlebar_point(&harness);
+    let from = harness.ctx.content_rect().center_top() + vec2(0.0, 18.0);
     harness.hover_at(from);
     harness.drag_at(from);
-    harness.step();
-    let to = from + vec2(0.0, 10.0);
-    harness.hover_at(to);
     harness.step();
     assert!(
         harness.output().viewport_output[&egui::ViewportId::ROOT]
             .commands
             .contains(&egui::ViewportCommand::StartDrag)
     );
-    harness.drop_at(to);
+    harness.drop_at(from);
     harness.run();
 
     let tool = harness.get_by_label("Arrow").rect().center();
@@ -194,53 +203,17 @@ fn dragging_empty_titlebar_space_requests_a_window_move_but_dragging_a_tool_does
 }
 
 #[test]
-fn double_clicking_empty_titlebar_space_toggles_window_zoom() {
-    for maximized in [false, true] {
-        let mut harness = harness();
-        harness.set_size(vec2(1280.0, 860.0)).run();
-        let at = empty_titlebar_point(&harness);
-        harness
-            .input_mut()
-            .viewports
-            .get_mut(&egui::ViewportId::ROOT)
-            .unwrap()
-            .maximized = Some(maximized);
-        for _ in 0..2 {
-            harness.hover_at(at);
-            harness.drag_at(at);
-            harness.event(egui::Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            });
-            harness.step();
-        }
-        assert!(
-            harness.output().viewport_output[&egui::ViewportId::ROOT]
-                .commands
-                .contains(&egui::ViewportCommand::Maximized(!maximized))
-        );
-    }
-}
-
-fn empty_titlebar_point(harness: &egui_kittest::Harness<'_, crate::editor::Editor>) -> egui::Pos2 {
-    let size = harness.get_by_label("L").rect();
-    let undo = harness.get_by_label("Undo").rect();
-    egui::pos2((size.right() + undo.left()) / 2.0, size.center().y)
-}
-
-#[test]
 fn resizing_editor_to_minimum_width_keeps_the_color_picker_visible() {
     let mut harness = harness();
     harness.set_size(vec2(1280.0, 860.0)).run();
     harness.get_by_label("Outline shape").click();
     harness.run();
-    harness.set_size(vec2(640.0, 860.0)).run();
+    let width = crate::editor::minimum_width(560.0) + 16.0;
+    harness.set_size(vec2(width, 500.0)).run();
 
     let copy = harness.get_by_label("Copy").rect();
     let well = harness.get_by_label("Color picker").rect();
-    assert!(!copy.intersects(well));
+    assert!(well.top() >= copy.bottom());
     let color = crate::editor::canvas::color32(harness.state().style.color);
     assert!(harness.output().shapes.iter().any(|clipped| {
         matches!(&clipped.shape, Shape::Rect(shape)

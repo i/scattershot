@@ -1,13 +1,18 @@
-use egui::CursorIcon;
+use egui::{CursorIcon, pos2, vec2};
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, available};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSCursor, NSScreenSaverWindowLevel,
-    NSTitlebarSeparatorStyle, NSToolbar, NSWindow, NSWindowAnimationBehavior,
-    NSWindowCollectionBehavior, NSWindowToolbarStyle,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
+    NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSCursor, NSScreen,
+    NSScreenSaverWindowLevel, NSUserInterfaceItemIdentification, NSVisualEffectBlendingMode,
+    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow,
+    NSWindowAnimationBehavior, NSWindowButton, NSWindowCollectionBehavior, NSWindowOrderingMode,
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{NSString, ns_string};
+use scattershot_core::Point;
 use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+
+use super::EditorScreen;
 
 pub(super) fn configure_event_loop(options: &mut eframe::NativeOptions, activate_on_launch: bool) {
     options.event_loop_builder = Some(Box::new(move |builder| {
@@ -54,23 +59,86 @@ pub(super) fn overlay_is_key(title: &str) -> bool {
     application().isActive() && window_with_title(title).is_some_and(|window| window.isKeyWindow())
 }
 
-pub(super) fn editor_titlebar_height(title: &str) -> Option<(f32, bool)> {
-    let window = window_with_title(title)?;
-    let installed_toolbar = available!(macos = 11.0) && window.toolbar().is_none();
-    if installed_toolbar {
-        // Let AppKit position the traffic lights through resize and fullscreen.
-        // The viewport already hides the title and makes the titlebar transparent.
-        let identifier = NSString::from_str("Scattershot.Editor");
-        let toolbar = NSToolbar::initWithIdentifier(window.mtm().alloc(), &identifier);
-        window.setToolbarStyle(NSWindowToolbarStyle::Unified);
-        window.setToolbar(Some(&toolbar));
-        window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
-    }
+pub(super) fn editor_screen(origin: Option<Point>) -> Option<EditorScreen> {
+    let main_thread = MainThreadMarker::new()?;
+    let _application = NSApplication::sharedApplication(main_thread);
+    let screens = NSScreen::screens(main_thread);
+    let primary = screens.firstObject()?;
+    let primary_frame = primary.frame();
+    let desktop_top = primary_frame.origin.y + primary_frame.size.height;
+    let screen = origin
+        .and_then(|origin| {
+            screens.iter().find(|screen| {
+                let frame = screen.frame();
+                let top = desktop_top - frame.origin.y - frame.size.height;
+                origin.x == frame.origin.x as f32 && origin.y == top as f32
+            })
+        })
+        .or_else(|| NSScreen::mainScreen(main_thread))
+        .unwrap_or(primary);
+    let visible = screen.visibleFrame();
+    Some(EditorScreen {
+        origin: pos2(
+            visible.origin.x as f32,
+            (desktop_top - visible.origin.y - visible.size.height) as f32,
+        ),
+        visible_size: vec2(visible.size.width as f32, visible.size.height as f32),
+        scale: screen.backingScaleFactor() as f32,
+    })
+}
 
-    // The full-size content view includes the titlebar; the layout rect excludes it.
-    let layout = window.contentLayoutRect();
-    let height = window.frame().size.height - (layout.origin.y + layout.size.height);
-    Some((height as f32, installed_toolbar))
+pub(super) fn prepare_editor(title: &str) {
+    let Some(window) = window_with_title(title) else {
+        return;
+    };
+    install_vibrancy(&window);
+    for kind in [
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        // AppKit can reset the controls when rebuilding its titlebar.
+        if let Some(button) = window.standardWindowButton(kind)
+            && !button.isHidden()
+        {
+            button.setHidden(true);
+        }
+    }
+}
+
+#[expect(
+    unsafe_code,
+    reason = "AppKit exposes the parent view as an unretained link"
+)]
+fn install_vibrancy(window: &NSWindow) {
+    let Some(content) = window.contentView() else {
+        return;
+    };
+    // SAFETY: The live window retains the frame view, and we are on the AppKit thread.
+    let Some(parent) = (unsafe { content.superview() }) else {
+        return;
+    };
+    let identifier = ns_string!("Scattershot.Editor.Vibrancy");
+    if parent
+        .subviews()
+        .iter()
+        .any(|view| view.identifier().as_deref() == Some(identifier))
+    {
+        return;
+    }
+    // SAFETY: The AppKit appearance name is an immutable framework constant.
+    let appearance = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua });
+    window.setAppearance(appearance.as_deref());
+    let effect = NSVisualEffectView::initWithFrame(window.mtm().alloc(), content.frame());
+    effect.setIdentifier(Some(identifier));
+    effect.setMaterial(NSVisualEffectMaterial::HUDWindow);
+    effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+    effect.setState(NSVisualEffectState::Active);
+    effect.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    // Winit casts contentView back to WinitView; wgpu puts its Metal layer inside
+    // that view. A sibling underneath preserves both and can't take their clicks.
+    parent.addSubview_positioned_relativeTo(&effect, NSWindowOrderingMode::Below, Some(&content));
 }
 
 pub(super) fn set_regular_policy(regular: bool) -> Result<(), String> {
