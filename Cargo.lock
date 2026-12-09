@@ -3146,6 +3146,7 @@ version = "0.2.15"
 name = "scattershot-detect"
 version = "0.2.15"
 dependencies = [
+ "image",
  "scattershot-core",
 ]
 

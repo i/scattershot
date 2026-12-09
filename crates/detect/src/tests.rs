@@ -92,7 +92,7 @@ fn detects_nested_bordered_controls_and_not_the_background() {
     assert_eq!(card.parent, None);
     assert_eq!(button.parent, Some(card.id));
     assert_eq!(icon.parent, Some(button.id));
-    assert_eq!(layers.len(), 3);
+    assert_eq!(layers.len(), 3, "{layers:?}");
 }
 
 #[test]
@@ -279,4 +279,16 @@ fn a_panel_cut_off_by_the_screenshot_edge_is_still_a_layer() {
     let layers = document.layers();
     find(layers, at_left);
     find(layers, in_corner);
+}
+
+/// A shadcn/ui stat card at 2×: a 2 px border barely darker than its
+/// gradient fill, and a soft shadow that leaves gaps in the edges of its
+/// round corners.
+#[test]
+fn a_soft_shadowed_card_with_round_corners_is_a_layer() {
+    let card = image::load_from_memory(include_bytes!("../tests/fixtures/stat-card.png"))
+        .unwrap()
+        .into_rgba8();
+    let layers = detect_layers(card.width(), card.height(), card.as_raw(), &[]);
+    find(&layers, [24, 20, 944, 388]);
 }
