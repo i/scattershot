@@ -34,6 +34,9 @@ impl Viewport {
     pub fn layout(&mut self, rect: Rect, pixels_per_point: f32) {
         if self.view.is_none() || (self.fitted && rect != self.canvas_rect) {
             self.view = Some(View::fit(self.image, rect, pixels_per_point));
+        } else if let Some(view) = &mut self.view {
+            // The window can move to a display with a different scale.
+            view.pixels_per_point = pixels_per_point;
         }
         self.canvas_rect = rect;
     }
@@ -92,8 +95,10 @@ impl Viewport {
 pub(super) struct View {
     /// Screen points per image pixel.
     scale: f32,
-    /// Where the image's top-left corner is on screen.
+    /// Where the image's top-left corner would be without snapping. Kept
+    /// exact so pans smaller than a physical pixel still add up.
     origin: Pos2,
+    pixels_per_point: f32,
 }
 
 impl View {
@@ -106,15 +111,22 @@ impl View {
         Self {
             scale,
             origin: canvas.center() - size / 2.0,
+            pixels_per_point,
         }
     }
 
+    /// The top-left corner on a whole physical pixel. Off the pixel grid, even
+    /// a 100% view resamples every pixel and softens text.
+    fn snapped_origin(self) -> Pos2 {
+        ((self.origin.to_vec2() * self.pixels_per_point).round() / self.pixels_per_point).to_pos2()
+    }
+
     pub fn to_screen(self, point: Point) -> Pos2 {
-        self.origin + vec2(point.x, point.y) * self.scale
+        self.snapped_origin() + vec2(point.x, point.y) * self.scale
     }
 
     pub fn to_image(self, position: Pos2) -> Point {
-        let offset = (position - self.origin) / self.scale;
+        let offset = (position - self.snapped_origin()) / self.scale;
         Point::new(offset.x, offset.y)
     }
 
@@ -135,5 +147,46 @@ impl View {
         let fixed = self.to_image(anchor);
         self.scale = (self.scale * factor).clamp(MIN_SCALE, MAX_SCALE);
         self.origin = anchor - vec2(fixed.x, fixed.y) * self.scale;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Rect, pos2, vec2};
+    use scattershot_core::{Point, Size};
+
+    use super::View;
+
+    fn is_whole_physical_pixel(position: egui::Pos2, pixels_per_point: f32) -> bool {
+        let physical = position.to_vec2() * pixels_per_point;
+        physical.x.fract() == 0.0 && physical.y.fract() == 0.0
+    }
+
+    #[test]
+    fn a_fitted_image_starts_on_a_whole_physical_pixel() {
+        // Centering 801 x 401 pixels at 2x in this canvas lands on a quarter point.
+        let canvas = Rect::from_min_size(pos2(0.0, 30.25), vec2(600.0, 500.0));
+        let view = View::fit(Size::new(801.0, 401.0), canvas, 2.0);
+
+        assert!(is_whole_physical_pixel(
+            view.to_screen(Point::new(0.0, 0.0)),
+            2.0
+        ));
+    }
+
+    #[test]
+    fn slow_pans_accumulate_and_stay_on_whole_physical_pixels() {
+        let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0));
+        let mut view = View::fit(Size::new(800.0, 400.0), canvas, 2.0);
+        let start = view.to_screen(Point::new(0.0, 0.0));
+        for _ in 0..5 {
+            view.origin.x += 0.2;
+            assert!(is_whole_physical_pixel(
+                view.to_screen(Point::new(0.0, 0.0)),
+                2.0
+            ));
+        }
+
+        assert_eq!(view.to_screen(Point::new(0.0, 0.0)).x, start.x + 1.0);
     }
 }
