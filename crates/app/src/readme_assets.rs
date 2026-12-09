@@ -3,14 +3,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use egui::{
-    Align2, CentralPanel, Color32, CursorIcon, Event, FontFamily, FontId, Frame, Key, LayerId,
-    Modifiers, MouseWheelSource, MouseWheelUnit, Order, Pos2, Stroke, TouchPhase, Ui, Vec2, pos2,
-    vec2,
-};
+use egui::{CentralPanel, Event, Frame, Key, Modifiers, PointerButton, Pos2, Vec2, pos2, vec2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use image::RgbaImage;
-use scattershot_core::{LayerKind, Point, Rect, Size, Spec};
+use scattershot_core::{Document, LayerId, LayerKind, Point, Rect, Size, Spec};
 
 use crate::capture::{Capture, DisplayCapture, WindowFrame};
 use crate::config::EditorSettings;
@@ -21,12 +17,23 @@ use crate::{capture_session, export};
 
 const SCALE: f32 = 2.0;
 const HARNESS_MARGIN: f32 = 8.0;
-const LAPTOP_SCREEN: Vec2 = vec2(1512.0, 982.0);
-const MOVE_START: [f32; 2] = [176.0, 68.0];
-const MOVE_END: [f32; 2] = [176.0, 452.0];
+/// Where the demo grabs the card to copy, in the captured window's pixels:
+/// inside the "Active Accounts" card, clear of its text.
+const CARD_GRAB: [f32; 2] = [604.0, 378.0];
+/// How far right the copy goes: one card plus the gap between cards.
+const CARD_STEP: f32 = 409.0;
+const RETYPES: [(&str, &str); 3] = [
+    ("Active Accounts", "Retention"),
+    ("45,678", "94.2%"),
+    ("Engagement exceed targets", "Up 3 points this quarter"),
+];
+const NOTE: &str = "Add this here";
+const NOTE_AT: [f32; 2] = [468.0, 512.0];
+const ARROW_FROM: [f32; 2] = [610.0, 520.0];
+const ARROW_TO: [f32; 2] = [740.0, 440.0];
 
 // The inherent method takes precedence when egui_kittest/wgpu is enabled.
-// Keep the ignored tests compilable without making wgpu a default test dependency.
+// Keep the ignored test compilable without making wgpu a default test dependency.
 #[allow(dead_code)]
 trait RenderWithoutWgpu {
     fn render(&mut self) -> Result<RgbaImage, String>;
@@ -39,280 +46,31 @@ impl<State> RenderWithoutWgpu for Harness<'_, State> {
     }
 }
 
+/// One take through the features: capture a window, ⌘-drag a card into the
+/// gap with the guides, retype the copy, and point at it with a note.
 #[test]
 #[ignore = "regenerate with tools/readme-assets.sh"]
-fn capture() {
+fn demo() {
     let display = desktop();
-    let [width, height] = [display.image.width, display.image.height];
-    let mut harness = builder(points([width, height]) + Vec2::splat(2.0 * HARNESS_MARGIN))
-        .build_ui_state(
-            |ui, crop: &mut Crop| {
-                CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
-                    crop.ui(ui, 0);
-                    paint_crop_cursor(ui);
-                });
-            },
-            Crop::new(Capture {
-                displays: vec![display],
-            }),
-        );
-    harness.set_render_cursor(false);
-    let ctx = harness.ctx.clone();
-    wait_for_detection(&mut harness, |crop| !crop.detected_layers(&ctx).is_empty());
+    let screen = vec2(display.size.width, display.size.height);
+    let mut frames = Animation::new("demo");
+    let window = capture_window(display, &mut frames);
+    fs::write(
+        asset_dir().join("title.txt"),
+        format!("Scattershot - {}", window.name),
+    )
+    .unwrap();
 
-    let mut frames = Animation::new("capture");
-    let start = crop_pos([38.0, 73.0]);
-    let window = crop_pos([174.0, 221.0]);
-    harness.hover_at(start);
-    harness.run();
-    frames.take(&mut harness, 550);
-    for step in 1..=6 {
-        harness.hover_at(start.lerp(window, step as f32 / 6.0));
-        harness.run();
-        frames.take(&mut harness, 55);
+    let mut harness = editor(window, screen);
+    frames.scene = "editor";
+    frames.take(&mut harness, 900);
+    copy_card(&mut harness, &mut frames);
+    for (from, to) in RETYPES {
+        retype(&mut harness, &mut frames, from, to);
     }
-    key(&mut harness, Key::Space);
-    let whole_window = crop_highlight(&harness);
-    frames.take(&mut harness, 800);
-    harness.event(Event::MouseWheel {
-        unit: MouseWheelUnit::Line,
-        delta: vec2(0.0, -1.0),
-        source: MouseWheelSource::Unknown,
-        phase: TouchPhase::Move,
-        modifiers: Modifiers::NONE,
-    });
-    harness.run();
-    let region = crop_highlight(&harness);
-    assert!(
-        whole_window.contains_rect(region) && (55.0..70.0).contains(&region.width()),
-        "scroll should narrow {whole_window:?} to Quick Create, got {region:?}"
-    );
-    frames.take(&mut harness, 950);
-
-    key(&mut harness, Key::Space);
-    let start = crop_pos([231.0, 219.0]);
-    let end = crop_pos([759.0, 462.0]);
-    harness.hover_at(start);
-    harness.run();
-    frames.take(&mut harness, 260);
-    animate_drag(&mut harness, Some(&mut frames), start, end, 1400);
-    harness.drop_at(end);
-    harness.run();
-    assert!(matches!(
-        harness.state_mut().take_outcome(),
-        Some(CropOutcome::Edit(_))
-    ));
+    point_at_copy(&mut harness, &mut frames);
     frames.finish();
-}
 
-fn crop_highlight(harness: &Harness<'_, Crop>) -> egui::Rect {
-    harness
-        .output()
-        .shapes
-        .iter()
-        .find_map(|clipped| match &clipped.shape {
-            egui::Shape::Rect(shape)
-                if shape.fill == Color32::from_rgba_unmultiplied(100, 145, 205, 55) =>
-            {
-                Some(shape.rect)
-            }
-            _ => None,
-        })
-        .expect("a hovered crop candidate is highlighted")
-}
-
-fn paint_crop_cursor(ui: &Ui) {
-    let ctx = ui.ctx();
-    let Some(pointer) = ctx.input(|input| input.pointer.hover_pos()) else {
-        return;
-    };
-    // The harness's built-in cursor is a triangle regardless of the UI cursor.
-    let painter = ctx.layer_painter(LayerId::new(
-        Order::Foreground,
-        egui::Id::unique("demo cursor"),
-    ));
-    if ctx.output(|output| output.cursor_icon) == CursorIcon::PointingHand {
-        let font = FontId::new(21.0, FontFamily::Name("Phosphor Regular".into()));
-        for (offset, color) in [
-            (vec2(1.0, 1.0), Color32::BLACK),
-            (Vec2::ZERO, Color32::WHITE),
-        ] {
-            painter.text(
-                pointer - vec2(5.0, 1.0) + offset,
-                Align2::LEFT_TOP,
-                egui_phosphor::regular::HAND_POINTING,
-                font.clone(),
-                color,
-            );
-        }
-    } else {
-        for (width, color) in [(3.0, Color32::BLACK), (1.0, Color32::WHITE)] {
-            for axis in [vec2(8.0, 0.0), vec2(0.0, 8.0)] {
-                painter.line_segment([pointer - axis, pointer + axis], Stroke::new(width, color));
-            }
-        }
-    }
-}
-
-#[test]
-#[ignore = "regenerate with tools/readme-assets.sh"]
-fn r#move() {
-    let mut frames = Animation::new("move");
-    move_button(&mut editor("dashboard"), Some(&mut frames));
-    frames.finish();
-}
-
-#[test]
-#[ignore = "regenerate with tools/readme-assets.sh"]
-fn marks() {
-    let mut harness = editor("login");
-    let mut frames = Animation::new("marks");
-    frames.take(&mut harness, 450);
-
-    key(&mut harness, Key::A);
-    draw(
-        &mut harness,
-        &mut frames,
-        [353.0, 299.0],
-        [485.0, 329.0],
-        230,
-    );
-
-    key(&mut harness, Key::T);
-    harness.get_by_label("L").click();
-    harness.run();
-    click(&mut harness, [241.0, 278.0]);
-    for word in ["Too", " faint"] {
-        harness.event(Event::Text(word.into()));
-        harness.run();
-        frames.take(&mut harness, 155);
-    }
-    key(&mut harness, Key::Enter);
-    frames.take(&mut harness, 320);
-
-    key(&mut harness, Key::R);
-    draw(
-        &mut harness,
-        &mut frames,
-        [45.0, 613.0],
-        [681.0, 697.0],
-        230,
-    );
-
-    key(&mut harness, Key::D);
-    let scribble = [
-        [434.0, 767.0],
-        [450.0, 764.0],
-        [468.0, 767.0],
-        [487.0, 764.0],
-        [505.0, 766.0],
-        [521.0, 763.0],
-        [531.0, 765.0],
-    ]
-    .map(|point| editor_pos(&harness, point));
-    let start = scribble[0];
-    harness.hover_at(start);
-    harness.drag_at(start);
-    harness.run();
-    for &sample in &scribble[1..] {
-        harness.hover_at(sample);
-        harness.run();
-        frames.take(&mut harness, 40);
-    }
-    harness.drop_at(scribble[scribble.len() - 1]);
-    harness.run();
-    key(&mut harness, Key::Escape);
-    frames.take(&mut harness, 1450);
-    assert_eq!(harness.state().export_parts().1.annotations().len(), 4);
-    frames.finish();
-}
-
-#[test]
-#[ignore = "regenerate with tools/readme-assets.sh"]
-fn guides() {
-    let mut harness = editor("login");
-    // Start with a wider gap on the right so spacing competes with neither
-    // the form's centre line nor the button's original x coordinate.
-    let right_start = editor_pos(&harness, [625.0, 639.0]);
-    let right_end = editor_pos(&harness, [655.0, 639.0]);
-    click(&mut harness, [625.0, 639.0]);
-    animate_drag(&mut harness, None, right_start, right_end, 0);
-    harness.drop_at(right_end);
-    harness.run();
-    key(&mut harness, Key::Escape);
-    let spec = Spec::new(harness.state().export_parts().1);
-    let [right] = &spec.changes[..] else {
-        panic!("expected one right-hand button move: {spec:?}");
-    };
-    let right_shift = right.after.unwrap().x - right.layer.region.x;
-    assert!(
-        right_shift > 20,
-        "right-hand button did not move far enough: {spec:?}"
-    );
-
-    let mut frames = Animation::new("guides");
-    frames.take(&mut harness, 450);
-
-    let start = [286.0, 639.0];
-    click(&mut harness, start);
-    draw(&mut harness, &mut frames, start, [334.0, 553.0], 260);
-    let spec = Spec::new(harness.state().export_parts().1);
-    let change = spec
-        .changes
-        .iter()
-        .find(|change| change.layer.region.x < 400)
-        .unwrap_or_else(|| panic!("expected the centre button to move: {spec:?}"));
-    let source = change.layer.region;
-    assert!(
-        source.width > 150 && source.height > 40,
-        "wrong button: {spec:?}"
-    );
-    let offset = change.after.unwrap();
-    let lifted = editor_pos(
-        &harness,
-        [
-            start[0] + (offset.x - source.x) as f32,
-            start[1] + (offset.y - source.y) as f32,
-        ],
-    );
-    let end = editor_pos(
-        &harness,
-        [start[0] + (right_shift / 2) as f32 + 1.0, start[1] - 2.0],
-    );
-    animate_drag(&mut harness, Some(&mut frames), lifted, end, 120);
-    // Releasing Command here lets the new spacing candidate take over from
-    // the alignment line that was held while the pointer was above the row.
-    harness.event(Event::ModifiersChanged(Modifiers::COMMAND));
-    harness.run();
-    harness.event(Event::ModifiersChanged(Modifiers::NONE));
-    harness.run();
-    frames.take(&mut harness, 1430);
-    let labels: Vec<_> = harness
-        .output()
-        .shapes
-        .iter()
-        .filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) => text.galley.text().parse::<u32>().ok(),
-            _ => None,
-        })
-        .collect();
-    let snapped = Spec::new(harness.state().export_parts().1);
-    assert!(
-        matches!(labels[..], [a, b] if a.abs_diff(b) <= 1),
-        "missing equal gaps: {labels:?}; {snapped:?}"
-    );
-    harness.drop_at(end);
-    harness.run();
-    key(&mut harness, Key::Escape);
-    frames.take(&mut harness, 1320);
-    frames.finish();
-}
-
-#[test]
-#[ignore = "regenerate with tools/readme-assets.sh"]
-fn output() {
-    let mut harness = editor("dashboard");
-    move_button(&mut harness, None);
     let (image, document) = harness.state().export_parts();
     let root = asset_dir();
     export::render(image, document)
@@ -321,37 +79,185 @@ fn output() {
     fs::write(root.join("prompt.txt"), export::copy_prompt(document)).unwrap();
 }
 
-fn move_button(harness: &mut Harness<'_, Editor>, mut frames: Option<&mut Animation>) {
-    let start = editor_pos(harness, MOVE_START);
-    let end = editor_pos(harness, MOVE_END);
-    if let Some(frames) = &mut frames {
-        frames.take(harness, 650);
-        harness.hover_at(start);
-        harness.run();
-        frames.take(harness, 420);
-    }
-    click(harness, MOVE_START);
-    if let Some(frames) = &mut frames {
-        frames.take(harness, 750);
-    }
-    animate_drag(harness, frames.as_deref_mut(), start, end, 300);
-    harness.drop_at(end);
+fn capture_window(display: DisplayCapture, frames: &mut Animation) -> Screenshot {
+    let mut harness = builder(points([display.image.width, display.image.height])).build_ui_state(
+        |ui, crop: &mut Crop| {
+            CentralPanel::default()
+                .frame(Frame::NONE)
+                .show(ui, |ui| crop.ui(ui, 0));
+        },
+        Crop::new(Capture {
+            displays: vec![display],
+        }),
+    );
+    harness.set_render_cursor(false);
+    let ctx = harness.ctx.clone();
+    wait_for_detection(&mut harness, |crop| !crop.detected_layers(&ctx).is_empty());
+
+    frames.scene = "capture";
+    let start = crop_pos([700.0, 140.0]);
+    harness.hover_at(start);
     harness.run();
-    key(harness, Key::Escape);
-    if let Some(frames) = frames {
-        frames.take(harness, 1550);
+    frames.take(&mut harness, 900);
+    key(&mut harness, Key::Space);
+    frames.take(&mut harness, 350);
+    glide(&mut harness, frames, crop_pos([560.0, 520.0]), 900);
+    harness.drag_at(
+        harness
+            .ctx
+            .input(|input| input.pointer.hover_pos())
+            .unwrap(),
+    );
+    harness.run();
+    harness.drop_at(crop_pos([560.0, 520.0]));
+    harness.run();
+    match harness.state_mut().take_outcome() {
+        Some(CropOutcome::Edit(window)) => window,
+        _ => panic!("expected the click to edit the window"),
     }
-    let spec = Spec::new(harness.state().export_parts().1);
-    let [change] = &spec.changes[..] else {
-        panic!("expected one button move: {spec:?}");
+}
+
+/// ⌘-drags the "Active Accounts" card into the gap. The guides line the
+/// copy up with the card above it and the card beside it.
+fn copy_card(harness: &mut Harness<'_, Editor>, frames: &mut Animation) {
+    let from = editor_pos(harness, CARD_GRAB);
+    let to = editor_pos(harness, [CARD_GRAB[0] + CARD_STEP, CARD_GRAB[1]]);
+    glide(harness, frames, from, 500);
+    harness.event(Event::ModifiersChanged(Modifiers::COMMAND));
+    harness.event_modifiers(button(from, true), Modifiers::COMMAND);
+    harness.run();
+    let steps = 14;
+    for step in 1..=steps {
+        let pos = from.lerp(to, step as f32 / steps as f32);
+        harness.event_modifiers(Event::PointerMoved(pos), Modifiers::COMMAND);
+        harness.run();
+        frames.take(harness, if step == steps { 1100 } else { 45 });
+    }
+    harness.event_modifiers(button(to, false), Modifiers::COMMAND);
+    harness.event(Event::ModifiersChanged(Modifiers::NONE));
+    harness.run();
+    frames.take(harness, 500);
+
+    let document = harness.state().export_parts().1;
+    let card = document.copies().first().expect("the drag made a copy");
+    let copy = document.placement(card.id);
+    let above = card_around(document, "New Customers");
+    let beside = card_around(document, "Active Accounts");
+    assert!(
+        copy.min().x == above.min().x && copy.min().y == beside.min().y,
+        "the copy at {copy:?} should line up with {above:?} and {beside:?}"
+    );
+}
+
+/// The smallest detected region around the text `words`: its card.
+fn card_around(document: &Document, words: &str) -> Rect {
+    let text = text_layer(document, words, false);
+    document
+        .layers()
+        .iter()
+        .filter(|layer| matches!(layer.kind, LayerKind::Region))
+        .filter(|layer| layer.source.contains_rect(document.placement(text)))
+        .map(|layer| layer.source)
+        .min_by(|a, b| (a.width() * a.height()).total_cmp(&(b.width() * b.height())))
+        .unwrap_or_else(|| panic!("no card around {words:?}"))
+}
+
+/// A detected text layer, or with `copy` the copy of it that came in the
+/// pasted card.
+fn text_layer(document: &Document, words: &str, copy: bool) -> LayerId {
+    let layers = if copy {
+        document.copies()
+    } else {
+        document.layers()
     };
-    assert!(change.layer.region.width > 140, "wrong button: {spec:?}");
-    assert!(change.after.expect("button moved").y > 410);
+    layers
+        .iter()
+        .find(|layer| matches!(&layer.kind, LayerKind::Text { text, .. } if text == words))
+        .unwrap_or_else(|| {
+            let found: Vec<_> = layers
+                .iter()
+                .filter_map(|layer| match &layer.kind {
+                    LayerKind::Text { text, .. } => Some(text.as_str()),
+                    LayerKind::Region => None,
+                })
+                .collect();
+            panic!("no text layer {words:?} among {found:?}")
+        })
+        .id
+}
+
+fn retype(harness: &mut Harness<'_, Editor>, frames: &mut Animation, from: &str, to: &str) {
+    let label = text_layer(harness.state().export_parts().1, from, true);
+    let rect = harness.state().export_parts().1.placement(label);
+    // The end of the line: detection can put a small region over its start.
+    let at = editor_pos(
+        harness,
+        [rect.max().x - 8.0, (rect.min().y + rect.max().y) / 2.0],
+    );
+    glide(harness, frames, at, 250);
+    harness.run_steps(20);
+    for _ in 0..2 {
+        click_at(harness, at);
+    }
+    frames.take(harness, 450);
+    let mut typed = String::new();
+    for character in to.chars() {
+        typed.push(character);
+        harness.event(Event::Text(character.to_string()));
+        harness.run();
+        if character == ' ' || typed.len() == to.len() {
+            frames.take(harness, 140);
+        }
+    }
+    key(harness, Key::Enter);
+    frames.take(harness, 450);
+    let document = harness.state().export_parts().1;
+    assert_eq!(document.edit(label).unwrap().text.as_deref(), Some(to));
+}
+
+fn point_at_copy(harness: &mut Harness<'_, Editor>, frames: &mut Animation) {
+    key(harness, Key::A);
+    let from = editor_pos(harness, ARROW_FROM);
+    let to = editor_pos(harness, ARROW_TO);
+    glide(harness, frames, from, 250);
+    harness.drag_at(from);
+    harness.run();
+    let steps = 10;
+    for step in 1..=steps {
+        harness.hover_at(from.lerp(to, step as f32 / steps as f32));
+        harness.run();
+        frames.take(harness, if step == steps { 300 } else { 40 });
+    }
+    harness.drop_at(to);
+    harness.run();
+
+    key(harness, Key::T);
+    harness.get_by_label("L").click();
+    harness.run();
+    let at = editor_pos(harness, NOTE_AT);
+    glide(harness, frames, at, 300);
+    click_at(harness, at);
+    for word in NOTE.split_inclusive(' ') {
+        harness.event(Event::Text(word.into()));
+        harness.run();
+        frames.take(harness, 180);
+    }
+    key(harness, Key::Enter);
+    key(harness, Key::V);
+    key(harness, Key::Escape);
+    let rest = editor_pos(harness, [NOTE_AT[0] - 120.0, NOTE_AT[1] + 40.0]);
+    glide(harness, frames, rest, 2600);
+
+    let spec = Spec::new(harness.state().export_parts().1);
+    assert!(
+        spec.text.iter().any(|text| text.text == NOTE) && spec.marks.len() == 1,
+        "expected the note and its arrow: {spec:?}"
+    );
 }
 
 fn builder<State>(size: Vec2) -> egui_kittest::HarnessBuilder<State> {
     egui_kittest::HarnessBuilder::default()
-        .with_size(size)
+        .with_size(size + Vec2::splat(2.0 * HARNESS_MARGIN))
         .with_pixels_per_point(SCALE)
         .with_step_dt(1.0 / 60.0)
         .with_max_steps(24)
@@ -360,14 +266,13 @@ fn builder<State>(size: Vec2) -> egui_kittest::HarnessBuilder<State> {
         .with_os(egui::os::OperatingSystem::Mac)
 }
 
-fn editor(name: &str) -> Harness<'static, Editor> {
-    let image = load(name);
+/// The editor a capture opens, sized for a screen of `screen` points.
+fn editor(image: Screenshot, screen: Vec2) -> Harness<'static, Editor> {
     let image_px = vec2(image.width as f32, image.height as f32);
-    let (size, _, _) = capture_session::editor_window_size(image_px, SCALE, LAPTOP_SCREEN);
+    let (size, _, _) = capture_session::editor_window_size(image_px, SCALE, screen);
     let editor = Editor::new(image, EditorSettings::for_test(asset_dir()));
-    // The harness wraps the editor UI in an 8-point margin on every side.
-    let mut harness = builder(size + Vec2::splat(2.0 * HARNESS_MARGIN))
-        .build_ui_state(|ui, editor: &mut Editor| editor.ui(ui), editor);
+    let mut harness = builder(size).build_ui_state(|ui, editor: &mut Editor| editor.ui(ui), editor);
+    harness.set_render_cursor(false);
     wait_for_detection(&mut harness, |editor| {
         editor
             .export_parts()
@@ -408,8 +313,16 @@ fn key<State>(harness: &mut Harness<'_, State>, key: Key) {
     harness.run();
 }
 
-fn click(harness: &mut Harness<'_, Editor>, pixel: [f32; 2]) {
-    let at = editor_pos(harness, pixel);
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::COMMAND,
+    }
+}
+
+fn click_at(harness: &mut Harness<'_, Editor>, at: Pos2) {
     harness.hover_at(at);
     harness.drag_at(at);
     harness.run();
@@ -417,37 +330,20 @@ fn click(harness: &mut Harness<'_, Editor>, pixel: [f32; 2]) {
     harness.run();
 }
 
-fn draw(
-    harness: &mut Harness<'_, Editor>,
-    frames: &mut Animation,
-    from: [f32; 2],
-    to: [f32; 2],
-    hold: u32,
-) {
-    let from = editor_pos(harness, from);
-    let to = editor_pos(harness, to);
-    animate_drag(harness, Some(frames), from, to, hold);
-    harness.drop_at(to);
-    harness.run();
-}
-
-fn animate_drag<State>(
-    harness: &mut Harness<'_, State>,
-    mut frames: Option<&mut Animation>,
-    from: Pos2,
-    to: Pos2,
-    hold: u32,
-) {
-    harness.hover_at(from);
-    harness.drag_at(from);
-    harness.run();
-    let steps = 10;
+/// Moves the pointer to `to` the way a hand would, then holds for `hold`
+/// milliseconds.
+fn glide<State>(harness: &mut Harness<'_, State>, frames: &mut Animation, to: Pos2, hold: u32) {
+    let from = harness
+        .ctx
+        .input(|input| input.pointer.hover_pos())
+        .unwrap_or(to);
+    let steps = ((to - from).length() / 40.0).ceil().clamp(1.0, 10.0) as u32;
     for step in 1..=steps {
-        harness.hover_at(from.lerp(to, step as f32 / steps as f32));
+        // Ease out, so the pointer settles on its target.
+        let t = step as f32 / steps as f32;
+        harness.hover_at(from.lerp(to, 1.0 - (1.0 - t).powi(2)));
         harness.run();
-        if let Some(frames) = &mut frames {
-            frames.take(harness, if step == steps { hold } else { 46 });
-        }
+        frames.take(harness, if step == steps { hold } else { 35 });
     }
 }
 
@@ -457,10 +353,13 @@ fn asset_dir() -> PathBuf {
         .expect("run tools/readme-assets.sh to set the frame output directory")
 }
 
+/// Frames for `tools/readme-assets.py`, which draws the real macOS cursor
+/// over each one: the harness can only draw its own.
 struct Animation {
     directory: PathBuf,
     timing: String,
     index: usize,
+    scene: &'static str,
 }
 
 impl Animation {
@@ -471,6 +370,7 @@ impl Animation {
             directory,
             timing: String::new(),
             index: 0,
+            scene: "",
         }
     }
 
@@ -481,7 +381,15 @@ impl Animation {
             .unwrap()
             .save(self.directory.join(&file))
             .unwrap();
-        writeln!(self.timing, "{file} {millis}").unwrap();
+        let pointer = harness.ctx.input(|input| input.pointer.hover_pos());
+        let cursor = harness.output().platform_output.cursor_icon;
+        let at = pointer.map_or_else(|| "- -".to_owned(), |at| format!("{} {}", at.x, at.y));
+        writeln!(
+            self.timing,
+            "{file} {millis} {} {at} {cursor:?}",
+            self.scene
+        )
+        .unwrap();
         self.index += 1;
     }
 
@@ -491,7 +399,8 @@ impl Animation {
 }
 
 fn desktop() -> DisplayCapture {
-    let image = load("desktop");
+    let mut image = load("desktop");
+    image.name = "Capture 2026-12-10 09:41:00".into();
     let size = points([image.width, image.height]);
     DisplayCapture {
         origin: Point::default(),

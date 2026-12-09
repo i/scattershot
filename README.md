@@ -31,21 +31,15 @@ Already have a PNG? Run `scattershot edit shot.png`.
 
 Press **⌘⇧2**. The screen freezes. Drag a box around the part you want. Or press **Space**, point at a window, scroll to a smaller bit, and click.
 
-![Two windows on a desktop. The capture overlay highlights the dashboard, narrows to Quick Create, then draws a crop box with a size readout.](docs/readme/capture.webp)
+![The capture overlay takes a dashboard window with one card missing. In the editor, ⌘-dragging the Active Accounts card drops a copy in the gap, lined up by pink guides. The copy's title, number and subtitle are retyped, and an arrow with the note “Add this here” points at it.](docs/readme/demo.webp)
 
-The editor opens in **Select**. Grab a button or annotation and move it. For a detected layer, the old spot fills in. Drag a selected corner to resize, hit **Delete** to remove, or double-click text to edit it. Hold **⌘** while you drag to move a copy and leave the original where it was.
+The editor opens in **Select**. Grab a button or annotation and move it. For a detected layer, the old spot fills in. Drag a selected corner to resize, hit **Delete** to remove, or double-click text to edit it. Hold **⌘** while you drag to move a copy and leave the original where it was. A copied card brings its text along, so you can retype it.
 
 Drag a box from empty space or from inside an unselected container to select every layer the box touches. Containers you start the drag inside are left out, so dragging inside a card picks what is in it. Hold **Shift** to add to your selection.
 
-![The dashboard’s Quick Create button moves down the sidebar. Its old spot fills in.](docs/readme/move.webp)
-
 An arrow says “this.” A note says why. A box says “here.” A scribble says “grrr.”
 
-![On a login page, an arrow and a “Too faint” note point to the password-reset link. A box surrounds the social sign-in buttons, and a scribble underlines Sign up.](docs/readme/marks.webp)
-
 Pink lines line things up and make the gaps match. Hold **⌘** to make the guides go away, except while dragging a copy.
-
-![The middle social sign-in button snaps back into the row. Pink guides show the alignment and the matching gaps.](docs/readme/guides.webp)
 
 ## KEYS
 
@@ -87,14 +81,23 @@ sound = false
 
 Press **⌘↵** for the before, the after, and the words. Paste into your agent. No files unless you save.
 
-![The actual Copy output: before above after, with a lettered change on the moved button.](docs/readme/output.png)
+![The actual Copy output: before above after. The copied card and its retyped text are lettered, and the note and arrow are on the after half.](docs/readme/output.png)
 
 <!-- demo-prompt:start -->
 ```text
-UI feedback from Scattershot on the attached before/after screenshot. Coordinates are pixels in the 780x509 original screenshot, in both halves; marks are drawn on the after half.
+UI feedback from Scattershot on the attached before/after screenshot. Coordinates are pixels in the 1100x563 original screenshot, in both halves; marks are drawn on the after half.
+
+Written on the image:
+- At (468, 512): Add this here
 
 Make the UI match the after image. Changes, lettered as on the image:
-A. Region at (13, 54) 184x28: move 2px right and 384px down.
+A. Region at (268, 296) 396x159: add a copy at (677, 296).
+B. Text "45,678" at (286, 343) 92x37: in copy A, change the text to "94.2%".
+C. Text "Engagement exceed targets" at (289, 419) 157x15: in copy A, change the text to "Up 3 points this quarter".
+D. Text "Active Accounts" at (287, 319) 94x19: in copy A, change the text to "Retention".
+
+Also marked on the image:
+- arrow from (610, 520) to (740, 440)
 ```
 <!-- demo-prompt:end -->
 
@@ -102,7 +105,7 @@ A. Region at (13, 54) 184x28: move 2px right and 384px down.
 
 From the repo, run `cargo run -p scattershot -- daemon`.
 
-To regenerate the demos, run `tools/readme-assets.sh` on a Mac with Python and Pillow with WebP support.
+To regenerate the demo, run `tools/readme-assets.sh` on a Mac with Swift (the Xcode Command Line Tools), Python, and Pillow with WebP support.
 
 To redraw the app icon, run `python3 tools/app-icon.py` on a Mac with Pillow.
 
