@@ -232,8 +232,7 @@ fn retyping_a_text_copy_changes_only_the_copy_and_pastes_text_into_the_entry() {
     paste_at(&mut harness, 260.0, 130.0);
     let copy = harness.state().selected_layer().unwrap();
 
-    harness.key_press(Key::Enter);
-    harness.run();
+    double_click(&mut harness, 260.0, 130.0);
     harness.event(Event::Paste("Pasted".into()));
     harness.run();
     // While typing, Cmd+V is the text field's paste, not a layer paste.
@@ -410,15 +409,13 @@ fn delete_removes_the_selected_layer() {
 }
 
 #[test]
-fn enter_retypes_a_text_layer_with_its_current_text() {
+fn double_clicking_a_text_layer_retypes_it_with_its_current_text() {
     let mut layer = region();
     layer.kind = LayerKind::Text {
         text: "Original".into(),
     };
     let mut harness = harness(vec![layer]);
-    click(&mut harness, 80.0, 60.0);
-    harness.key_press(Key::Enter);
-    harness.run();
+    double_click(&mut harness, 80.0, 60.0);
     assert_eq!(
         harness.state().text_entry.as_ref().unwrap().buffer,
         "Original"
@@ -435,9 +432,7 @@ fn enter_retypes_a_text_layer_with_its_current_text() {
     assert!(harness.state().text_entry.is_none());
 
     harness.run_steps(20);
-    click(&mut harness, 80.0, 60.0);
-    harness.key_press(Key::Enter);
-    harness.run();
+    double_click(&mut harness, 80.0, 60.0);
     assert_eq!(
         harness.state().text_entry.as_ref().unwrap().buffer,
         "Replacement"
@@ -485,8 +480,7 @@ fn a_child_of_an_edited_layer_cannot_be_changed() {
     let before = harness.state().document.snapshot();
 
     modified_click(&mut harness, 175.0, 60.0, Modifiers::COMMAND);
-    harness.key_press(Key::Enter);
-    harness.run();
+    double_click(&mut harness, 175.0, 60.0);
     assert_eq!(harness.state().selected_layer(), Some(LayerId(1)));
     assert!(harness.state().text_entry.is_none());
     harness.get_by_label("This layer cannot be edited: an edited layer contains it.");

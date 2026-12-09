@@ -5,7 +5,7 @@ use super::layer_drag::LayerDrag;
 use super::text_entry::{EntryTarget, TextEntry};
 use super::{Editor, Selection};
 
-pub(super) const HINT: &str = "Drag to move or resize · Shift+click to add · ⌘C/V to copy/paste · Enter to retype · Delete to remove";
+pub(super) const HINT: &str = "Drag to move or resize · Shift+click to add · ⌘C/V to copy/paste · Double-click text to retype · Delete to remove";
 
 pub(super) const OVERLAPPING_SELECTION: &str =
     "Cannot select layers that overlap: moving both would move some pixels twice.";
@@ -45,13 +45,13 @@ impl Editor {
         } else {
             match self.target_at(point) {
                 Some(id) if self.selected_layers().contains(&id) => {
-                    if double
-                        && let Some(parent) = self
-                            .document
-                            .layer(id)
-                            .expect("the selected layer exists")
-                            .parent
-                    {
+                    if !double {
+                        return;
+                    }
+                    let layer = self.document.layer(id).expect("the selected layer exists");
+                    if matches!(layer.kind, LayerKind::Text { .. }) {
+                        self.retype_layer();
+                    } else if let Some(parent) = layer.parent {
                         self.select_layer(Some(parent));
                     }
                 }

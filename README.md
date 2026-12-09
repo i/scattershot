@@ -33,7 +33,7 @@ Press **⌘⇧2**. The screen freezes. Drag a box around the part you want. Or p
 
 ![Two windows on a desktop. The capture overlay highlights the dashboard, narrows to Quick Create, then draws a crop box with a size readout.](docs/readme/capture.webp)
 
-Grab a button and move it. The old spot fills in. Drag a corner to resize, hit **Delete** to remove a layer, or press **Return** to retype text.
+Grab a button and move it. The old spot fills in. Drag a corner to resize, hit **Delete** to remove a layer, or double-click text to retype it.
 
 ![The dashboard’s Quick Create button moves down the sidebar. Its old spot fills in.](docs/readme/move.webp)
 

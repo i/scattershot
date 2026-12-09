@@ -71,12 +71,6 @@ pub(super) fn handle(editor: &mut Editor, ui: &Ui) {
         editor.delete_selection();
     }
 
-    if editor.tool == Tool::Layers
-        && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter))
-    {
-        editor.retype_layer();
-    }
-
     if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
         && !editor.cancel_drag()
     {
