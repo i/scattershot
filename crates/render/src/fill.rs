@@ -5,14 +5,6 @@ use crate::pixels::{Screenshot, premultiplied_color, size};
 
 const RING_COLOR_TOLERANCE: u8 = 8;
 
-/// Reconstructs the background inside a whole-pixel rectangle from the ring
-/// immediately outside it. Pixels off the image are not sampled.
-pub fn background_patch(width: u32, height: u32, rgba: &[u8], source: Rect) -> Pixmap {
-    let (width_in, height_in) = size(source);
-    Background::sample_ring(Screenshot::new(width, height, rgba), source)
-        .rasterize(width_in, height_in)
-}
-
 pub(crate) enum Background<'a> {
     Solid([u8; 4]),
     Gradient(Axis<'a>),

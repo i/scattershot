@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 
 use egui::{Context, Painter};
-use scattershot_core::{Document, Layer, LayerId, Point, Rect, Size};
-use scattershot_render::{Stamp, after_stamps, background_patch, layer_pixels, retyped_text};
+use scattershot_core::{Document, Layer, LayerId, Point, Rect, Size, Snapshot};
+use scattershot_render::{
+    Stamp, after, after_stamps, background_patch, layer_pixels, retyped_text,
+};
 
 use super::image_texture::ImageTexture;
 use super::view::View;
@@ -24,6 +26,8 @@ struct CachedLayer {
 #[derive(Default)]
 pub(super) struct LayerPreview {
     base: Option<ImageTexture>,
+    base_has_alpha: Option<bool>,
+    composited: Option<(Snapshot, ImageTexture)>,
     layers: HashMap<LayerId, CachedLayer>,
 }
 
@@ -38,25 +42,56 @@ impl LayerPreview {
         resizing: Option<(LayerId, Rect)>,
     ) {
         let stamps = after_stamps(document);
+        let image = Rect::from_origin_size(Point::default(), document.size());
+        if !stamps.is_empty()
+            && (stamps
+                .iter()
+                .any(|stamp| matches!(stamp, Stamp::Patch { layer } if layer.source == image))
+                || *self.base_has_alpha.get_or_insert_with(|| {
+                    screenshot
+                        .rgba
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|pixel| pixel[3] != 255)
+                }))
+        {
+            // Coverage and screenshot alpha are independent. Let the renderer
+            // clear covered pixels when the reconstructed backdrop itself is transparent.
+            if self
+                .composited
+                .as_ref()
+                .is_none_or(|(cached, _)| !document.is_at(cached))
+            {
+                let pixmap = after(document, &screenshot.rgba);
+                self.composited = Some((document.snapshot(), ImageTexture::layer(ctx, &pixmap)));
+            }
+            let (_, texture) = self
+                .composited
+                .as_ref()
+                .expect("the composite texture is cached");
+            texture.paint(painter, view.rect_to_screen(image), std::iter::empty());
+            return;
+        }
+        self.composited = None;
         self.layers.retain(|id, _| document.edit(*id).is_some());
         self.prepare(ctx, screenshot, &stamps, resizing);
         self.base
             .get_or_insert_with(|| ImageTexture::screenshot(ctx, screenshot));
         let textures = || stamps.iter().map(|&stamp| self.cached_stamp(stamp));
-        // Export replaces pixels rather than blending over them. Where a
-        // later stamp is translucent, don't paint any earlier pixels behind it.
+        // Only replacement text overwrites destination alpha. Layer cutouts
+        // and feathered patches blend over the pixels already on the canvas.
         let cuts: Vec<_> = textures()
-            .filter(|(_, texture)| texture.translucent)
-            .map(|(rect, _)| view.rect_to_screen(rect))
+            .filter(|(_, _, replaces_alpha)| *replaces_alpha)
+            .map(|(rect, _, _)| view.rect_to_screen(rect))
             .collect();
-        let image = Rect::from_origin_size(Point::default(), document.size());
         self.base
             .as_ref()
             .expect("the base texture is cached")
             .paint(painter, view.rect_to_screen(image), cuts.iter().copied());
         let mut later_cuts = cuts.as_slice();
-        for (rect, texture) in textures() {
-            if texture.translucent {
+        for (rect, texture, replaces_alpha) in textures() {
+            if replaces_alpha {
                 later_cuts = &later_cuts[1..];
             }
             texture.paint(
@@ -114,7 +149,7 @@ impl LayerPreview {
         }
     }
 
-    fn cached_stamp(&self, stamp: Stamp<'_>) -> (Rect, &ImageTexture) {
+    fn cached_stamp(&self, stamp: Stamp<'_>) -> (Rect, &ImageTexture, bool) {
         let cached = |layer: &Layer| &self.layers[&layer.id];
         let (rect, texture) = match stamp {
             Stamp::Patch { layer } => (layer.source, cached(layer).patch.as_ref()),
@@ -127,7 +162,9 @@ impl LayerPreview {
                     .map(|entry| &entry.texture),
             ),
         };
-        (rect, texture.expect("every preview stamp is cached"))
+        let texture = texture.expect("every preview stamp is cached");
+        let replaces_alpha = matches!(stamp, Stamp::Retyped { .. }) && texture.translucent;
+        (rect, texture, replaces_alpha)
     }
 }
 

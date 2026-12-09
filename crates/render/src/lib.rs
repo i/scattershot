@@ -6,8 +6,10 @@
 
 mod comparison;
 mod composite;
+mod element_mask;
 mod fill;
 mod layers;
+mod patch;
 mod pixels;
 mod retype;
 mod sprite;
@@ -15,8 +17,8 @@ mod text;
 
 pub use comparison::{CHANGE_COLOR, output};
 pub use composite::composite;
-pub use fill::background_patch;
 pub use layers::{Stamp, after, after_stamps, layer_pixels};
+pub use patch::background_patch;
 pub use retype::retyped_text;
 pub use sprite::{text_label, text_label_size};
 pub use tiny_skia::Pixmap;
