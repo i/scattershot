@@ -6,11 +6,12 @@ Draw on a screenshot. Show your coding agent what to fix. No more “the thing b
 
 ## HOW TO GET IT
 
-Mac only for now. The Homebrew tap is private: you need access to the repo and an SSH key on GitHub.
+Mac only for now (Apple silicon and Intel). It comes prebuilt, so no Rust needed. The repo and the Homebrew tap are private: you need access to both, an SSH key on GitHub, and a GitHub token so Homebrew can download the release.
 
 ```sh
+export HOMEBREW_GITHUB_API_TOKEN="$(gh auth token)"   # put this in your shell profile
 brew tap i/tap git@github.com:i/homebrew-tap.git
-brew install --HEAD i/tap/scattershot
+brew install i/tap/scattershot
 brew services start scattershot   # runs the daemon now and at every login
 ```
 
@@ -19,9 +20,11 @@ The first time you press **⌘⇧2**, macOS asks for Screen Recording permission
 To update:
 
 ```sh
-brew upgrade --fetch-HEAD scattershot
+brew upgrade scattershot
 brew services restart scattershot
 ```
+
+Want the newest `main` instead of a release? `brew install --HEAD i/tap/scattershot` builds it from source (that one does pull in Rust).
 
 Don't want it at login? Run `scattershot daemon` in a terminal instead. Give the terminal Screen Recording permission.
 
@@ -98,5 +101,7 @@ A. Region at (13, 54) 184x28: move 2px right and 384px down.
 From the repo, run `cargo run -p scattershot -- daemon`.
 
 To regenerate the demos, run `tools/readme-assets.sh` on a Mac with Python and Pillow with WebP support.
+
+To cut a release (universal binary, GitHub release, tap formula), run `tools/release.sh <version>`.
 
 Demo screens: shadcn/ui (MIT). Wallpaper: NASA.
