@@ -149,10 +149,10 @@ fn a_guide_spans_aligned_layers_and_disappears_on_release() {
 fn snapping_cannot_move_a_layer_outside_the_image() {
     let mut harness = harness_with_layers(vec![
         layer(0, None, rect(342.0, 22.0, 390.0, 169.0)),
-        layer(1, None, rect(45.0, 40.0, 85.0, 70.0)),
+        layer(1, Some(0), rect(350.0, 40.0, 390.0, 70.0)),
         layer(2, Some(0), rect(383.0, 93.0, 389.0, 155.0)),
     ]);
-    drag_pixels(&mut harness, (65.0, 55.0), (380.0, 105.0));
+    drag_pixels(&mut harness, (370.0, 55.0), (380.0, 105.0));
 
     assert_eq!(target(&harness), rect(360.0, 93.0, 400.0, 123.0));
 }

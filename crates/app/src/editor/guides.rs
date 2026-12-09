@@ -1,86 +1,146 @@
+mod spacing;
+
 use std::ops::RangeInclusive;
 
 use scattershot_core::{Document, Layer, LayerId, Point, Rect};
 
 use super::layers::visible_rect;
+use spacing::Neighbors;
 
-pub(super) type GuideLines = [Option<[Point; 2]>; 2];
+pub(super) type GuideLines = [Option<Guide>; 2];
 
-pub(super) fn alignment_points(min: f32, max: f32) -> [f32; 3] {
-    [min, min.midpoint(max), max]
+#[derive(Debug)]
+pub(super) enum Guide {
+    Alignment([Point; 2]),
+    Spacing([Option<[Point; 2]>; 2]),
 }
 
-pub(super) struct Probe<'a> {
-    pub(super) positions: &'a [f32],
-    pub(super) offsets: RangeInclusive<f32>,
+#[derive(Clone, Copy)]
+enum Axis {
+    X,
+    Y,
 }
 
-#[derive(Default)]
-pub(super) struct Snaps {
-    pub(super) x: Option<Snap>,
-    pub(super) y: Option<Snap>,
-}
-
-impl Snaps {
-    pub(super) fn find(
-        document: &Document,
-        moving: Rect,
-        probes: [Probe<'_>; 2],
-        threshold: f32,
-        dragged: impl Fn(LayerId) -> bool,
-    ) -> Self {
-        let moving_center = center(moving);
-        let container = document
-            .all_layers()
-            .filter(|layer| !dragged(layer.id))
-            .filter_map(|layer| Some((layer, visible_rect(document, layer)?)))
-            .filter(|(layer, rect)| {
-                rect.contains(moving_center) && !descends_from_drag(document, layer, &dragged)
-            })
-            .min_by(|(_, a), (_, b)| (a.width() * a.height()).total_cmp(&(b.width() * b.height())));
-
-        let mut snaps = Self::default();
-        if let Some((_, rect)) = container {
-            snaps.consider(rect, true, &probes, threshold);
-        } else {
-            // Image alignment should not turn every guide into a canvas-wide line.
-            let image = Rect::from_origin_size(Point::default(), document.size());
-            snaps.consider(image, false, &probes, threshold);
+impl Axis {
+    fn across(self) -> Self {
+        match self {
+            Self::X => Self::Y,
+            Self::Y => Self::X,
         }
-
-        for layer in document.all_layers().filter(|layer| !dragged(layer.id)) {
-            let candidate = match container {
-                Some((parent, _)) => layer.parent == Some(parent.id) || document.is_copy(layer.id),
-                None => layer.parent.is_none(),
-            };
-            if !candidate || container.is_some_and(|(parent, _)| layer.id == parent.id) {
-                continue;
-            }
-            let Some(rect) = visible_rect(document, layer) else {
-                continue;
-            };
-            if let Some((_, container_rect)) = container
-                && document.is_copy(layer.id)
-                && !container_rect.contains(center(rect))
-            {
-                continue;
-            }
-            snaps.consider(rect, true, &probes, threshold);
-        }
-        snaps
     }
 
-    fn consider(&mut self, rect: Rect, extend: bool, probes: &[Probe<'_>; 2], threshold: f32) {
-        let min = rect.min();
-        let max = rect.max();
-        for line in alignment_points(min.x, max.x) {
-            consider_line(
-                &mut self.x,
-                line,
-                extend.then_some([min.y, max.y]),
-                &probes[0],
-                threshold,
-            );
+    fn span(self, rect: Rect) -> [f32; 2] {
+        match self {
+            Self::X => [rect.min().x, rect.max().x],
+            Self::Y => [rect.min().y, rect.max().y],
+        }
+    }
+
+    fn point(self, along: f32, across: f32) -> Point {
+        match self {
+            Self::X => Point::new(along, across),
+            Self::Y => Point::new(across, along),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Candidates {
+    boundary: Rect,
+    container: bool,
+    siblings: Vec<Rect>,
+}
+
+impl Candidates {
+    pub(super) fn capture(
+        document: &Document,
+        first: (LayerId, Rect),
+        others: &[(LayerId, Rect)],
+    ) -> Self {
+        let dragged = |id| id == first.0 || others.iter().any(|&(other, _)| other == id);
+        let scope = |(id, rect): (LayerId, Rect)| {
+            if document.is_copy(id) {
+                document
+                    .all_layers()
+                    .filter(|layer| !in_drag(document, layer, dragged))
+                    .filter_map(|layer| Some((layer.id, visible_rect(document, layer)?)))
+                    .filter(|(_, candidate)| candidate.contains(center(rect)))
+                    .min_by(|(_, a), (_, b)| {
+                        (a.width() * a.height()).total_cmp(&(b.width() * b.height()))
+                    })
+                    .map(|(id, _)| id)
+            } else {
+                document.layer(id).expect("the dragged layer exists").parent
+            }
+        };
+        let mut parent = scope(first);
+        if others.iter().any(|&layer| scope(layer) != parent) {
+            parent = None;
+        }
+        let container = parent.and_then(|id| visible_rect(document, document.layer(id)?));
+        let siblings = document
+            .all_layers()
+            .filter(|layer| Some(layer.id) != parent)
+            .filter(|layer| layer.parent == parent || document.is_copy(layer.id))
+            .filter(|layer| !in_drag(document, layer, dragged))
+            .filter_map(|layer| {
+                let rect = visible_rect(document, layer)?;
+                (!document.is_copy(layer.id)
+                    || container.is_none_or(|container| container.contains(center(rect))))
+                .then_some(rect)
+            })
+            .collect();
+        Self {
+            boundary: container
+                .unwrap_or_else(|| Rect::from_origin_size(Point::default(), document.size())),
+            container: container.is_some(),
+            siblings,
+        }
+    }
+
+    pub(super) fn find(
+        &self,
+        moving: Rect,
+        [x, y]: [Probe<'_>; 2],
+        threshold: f32,
+        previous: Snaps,
+    ) -> Snaps {
+        Snaps {
+            x: self.snap(Axis::X, moving, &x, threshold, previous.x),
+            y: self.snap(Axis::Y, moving, &y, threshold, previous.y),
+        }
+    }
+
+    fn snap(
+        &self,
+        axis: Axis,
+        moving: Rect,
+        probe: &Probe<'_>,
+        threshold: f32,
+        previous: Option<Snap>,
+    ) -> Option<Snap> {
+        let mut choice = Choice::new(threshold, previous);
+        let across = axis.across().span(moving);
+        for rect in std::iter::once(self.boundary).chain(self.siblings.iter().copied()) {
+            let [min, max] = axis.span(rect);
+            let [start, end] = axis.across().span(rect);
+            let gap = (start - across[1]).max(across[0] - end).max(0.0);
+            for (target, line) in alignment_points(min, max).into_iter().enumerate() {
+                for (moving, &position) in probe.positions.iter().enumerate() {
+                    let offset = probe.alignment_offset(line, position);
+                    if probe.offsets.contains(&offset) {
+                        choice.consider(
+                            Snap {
+                                kind: SnapKind::Alignment { line, moving },
+                                offset,
+                                centers: u8::from(target == 1) + u8::from(moving == 1),
+                                gap,
+                            },
+                            offset.abs(),
+                        );
+                    }
+                }
+            }
         }
         for line in alignment_points(min.y, max.y) {
             consider_line(
@@ -91,65 +151,98 @@ impl Snaps {
                 threshold,
             );
         }
+        choice.finish()
     }
 
-    pub(super) fn lines(self, moving: Rect) -> GuideLines {
-        let min = moving.min();
-        let max = moving.max();
+    pub(super) fn guides(&self, snaps: Snaps, moving: Rect) -> GuideLines {
         [
-            self.x.map(|snap| {
-                let [start, end] = snap.span([min.y, max.y]);
-                [Point::new(snap.line, start), Point::new(snap.line, end)]
-            }),
-            self.y.map(|snap| {
-                let [start, end] = snap.span([min.x, max.x]);
-                [Point::new(start, snap.line), Point::new(end, snap.line)]
-            }),
+            snaps.x.map(|snap| self.guide(snap, moving, Axis::X)),
+            snaps.y.map(|snap| self.guide(snap, moving, Axis::Y)),
         ]
     }
 }
 
-pub(super) struct Snap {
-    pub(super) line: f32,
-    pub(super) offset: f32,
-    extent: Option<[f32; 2]>,
+pub(super) fn alignment_points(min: f32, max: f32) -> [f32; 3] {
+    [min, min.midpoint(max), max]
 }
 
-impl Snap {
-    fn span(&self, [start, end]: [f32; 2]) -> [f32; 2] {
-        self.extent.map_or([start, end], |[first, last]| {
-            [start.min(first), end.max(last)]
+pub(super) struct Probe<'a> {
+    // For moves, positions are measured at the drag start so the quantized
+    // destination doesn't pick up rounding noise from the current pointer.
+    pub(super) positions: &'a [f32],
+    pub(super) offsets: RangeInclusive<f32>,
+    pub(super) motion: Option<f32>,
+}
+
+impl Probe<'_> {
+    fn alignment_offset(&self, line: f32, position: f32) -> f32 {
+        let delta = line - position;
+        self.motion.map_or(delta, |motion| {
+            // Quantize the absolute translation, not the correction to this
+            // frame's pointer. Half-pixel centers settle on the lower pixel.
+            (delta - 0.5).ceil() - motion
         })
     }
 }
 
-fn consider_line(
-    best: &mut Option<Snap>,
-    line: f32,
-    extent: Option<[f32; 2]>,
-    probe: &Probe<'_>,
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Snaps {
+    pub(super) x: Option<Snap>,
+    pub(super) y: Option<Snap>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Snap {
+    kind: SnapKind,
+    pub(super) offset: f32,
+    centers: u8,
+    gap: f32,
+}
+
+impl Snap {
+    fn closer_than(self, other: Self) -> bool {
+        self.offset
+            .abs()
+            .total_cmp(&other.offset.abs())
+            .then_with(|| self.kind.is_spacing().cmp(&other.kind.is_spacing()))
+            .then_with(|| self.centers.cmp(&other.centers))
+            .then_with(|| self.gap.total_cmp(&other.gap))
+            .is_lt()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SnapKind {
+    Alignment { line: f32, moving: usize },
+    Spacing(Neighbors),
+}
+
+impl SnapKind {
+    fn is_spacing(self) -> bool {
+        matches!(self, Self::Spacing(_))
+    }
+}
+
+struct Choice {
     threshold: f32,
-) {
-    // Find the closest moving edge or center to this candidate before merging
-    // extents: several layers can share the same winning line.
-    let Some(offset) = probe
-        .positions
-        .iter()
-        .map(|position| line - position)
-        .filter(|offset| offset.abs() <= threshold && probe.offsets.contains(offset))
-        .min_by(|a, b| a.abs().total_cmp(&b.abs()))
-    else {
-        return;
-    };
-    if let Some(snap) = best {
-        if snap.line == line {
-            if let Some(extent) = extent {
-                snap.extent = Some(snap.span(extent));
-            }
-            return;
+    previous: Option<Snap>,
+    best: Option<Snap>,
+    held: Option<Snap>,
+}
+
+impl Choice {
+    fn new(threshold: f32, previous: Option<Snap>) -> Self {
+        Self {
+            threshold,
+            previous,
+            best: None,
+            held: None,
         }
         if snap.offset.abs() <= offset.abs() {
             return;
+        }
+        if distance <= self.threshold && self.best.is_none_or(|best| snap.closer_than(best)) {
+            self.best = Some(snap);
         }
     }
     *best = Some(Snap {
@@ -170,12 +263,13 @@ fn descends_from_drag(
     layer: &Layer,
     dragged: &impl Fn(LayerId) -> bool,
 ) -> bool {
-    let mut parent = layer.parent;
-    while let Some(id) = parent {
-        if dragged(id) {
+    loop {
+        if dragged(layer.id) {
             return true;
         }
-        parent = document.layer(id).expect("the parent exists").parent;
+        let Some(parent) = layer.parent else {
+            return false;
+        };
+        layer = document.layer(parent).expect("the parent exists");
     }
-    false
 }

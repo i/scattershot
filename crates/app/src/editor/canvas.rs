@@ -1,11 +1,14 @@
 //! Drawing the screenshot and its marks on screen. The vector parts follow
 //! the same geometry as the exporter; the text parts are its own sprites.
 
-use egui::{Color32, Context, Painter, Rect, Shape as EguiShape, Stroke, StrokeKind};
+use egui::{
+    Align2, Color32, Context, FontId, Painter, Pos2, Rect, Shape as EguiShape, Stroke, StrokeKind,
+    vec2,
+};
 use scattershot_core::{Annotation, Color, Point, Shape, arrow_geometry, smooth_stroke};
 
 use super::gesture::{self, ActiveGesture};
-use super::guides::GuideLines;
+use super::guides::{Guide, GuideLines};
 use super::image_texture::FULL_UV;
 use super::sprites::PlacedSprite;
 use super::tool::Tool;
@@ -14,8 +17,6 @@ use super::{Editor, Selection, layers};
 
 pub(super) const SELECTION_COLOR: Color32 = Color32::from_rgb(10, 132, 255);
 pub(super) const HANDLE_RADIUS: f32 = 5.0;
-
-const CANVAS_BACKGROUND: Color32 = Color32::from_gray(38);
 
 const GUIDE_COLOR: Color32 = Color32::from_rgb(255, 46, 154);
 
@@ -118,17 +119,14 @@ fn paint_guides(painter: &Painter, view: View, guides: &GuideLines) {
     let align = |point: f32| {
         ((point * pixels_per_point - half_stroke).round() + half_stroke) / pixels_per_point
     };
-    for line in guides.iter().flatten() {
-        let [mut start, mut end] = line.map(|point| view.to_screen(point));
-        if start.x == end.x {
-            start.x = align(start.x);
-            end.x = start.x;
-        } else {
-            start.y = align(start.y);
-            end.y = start.y;
-        }
-        painter.line_segment([start, end], stroke);
+    if start.x == end.x {
+        start.x = align(start.x);
+        end.x = start.x;
+    } else {
+        start.y = align(start.y);
+        end.y = start.y;
     }
+    painter.line_segment([start, end], stroke);
 }
 
 fn paint_annotation(
