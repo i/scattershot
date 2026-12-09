@@ -224,8 +224,10 @@ pub(crate) fn is_closed(bounds: Bounds, width: usize, edges: &[u8]) -> bool {
                 * 5
                 >= bounds.height() * 3
     };
-    horizontal(bounds.top)
-        && horizontal(bounds.bottom)
-        && vertical(bounds.left)
-        && vertical(bounds.right)
+    // A side on the image's own border was cut off by the crop, so it has no
+    // edge pixels; the panel still continues past it.
+    (bounds.top == 0 || horizontal(bounds.top))
+        && (bounds.bottom == height || horizontal(bounds.bottom))
+        && (bounds.left == 0 || vertical(bounds.left))
+        && (bounds.right == width || vertical(bounds.right))
 }

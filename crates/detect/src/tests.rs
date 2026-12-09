@@ -265,3 +265,18 @@ fn an_open_arc_does_not_become_a_layer() {
     let document = shot.detect(&[]);
     assert_eq!(document.layers(), [], "{:?}", document.layers());
 }
+
+#[test]
+fn a_panel_cut_off_by_the_screenshot_edge_is_still_a_layer() {
+    // Cropping often cuts through a panel, leaving no edge on that side.
+    let mut shot = Screenshot::new(200, 120, [41, 44, 51, 255]);
+    let at_left = [0, 20, 120, 70];
+    let in_corner = [150, 80, 200, 120];
+    shot.fill(at_left, [16, 18, 22, 255]);
+    shot.fill(in_corner, [16, 18, 22, 255]);
+
+    let document = shot.detect(&[]);
+    let layers = document.layers();
+    find(layers, at_left);
+    find(layers, in_corner);
+}
