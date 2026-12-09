@@ -135,9 +135,9 @@ impl Editor {
             // does not offer yet.
             let resizable = selected.len() == 1 && preview.is_none();
             let handles = (resizable && self.document.is_editable(id)).then_some(rect);
-            paint_selection(
+            paint_layer_frame(painter, bounds);
+            paint_handles(
                 painter,
-                bounds,
                 handles
                     .into_iter()
                     .flat_map(|rect| rect.corners())
@@ -145,7 +145,7 @@ impl Editor {
             );
         }
         if selected.len() > 1 {
-            paint_selection(painter, group_bounds, std::iter::empty());
+            paint_selection_frame(painter, group_bounds);
         }
     }
 }
@@ -342,9 +342,16 @@ fn paint_freehand(painter: &Painter, path: Vec<Pos2>, caps: [Pos2; 2], stroke: S
     }
 }
 
-fn paint_selection(painter: &Painter, bounds: Rect, handles: impl Iterator<Item = Pos2>) {
-    paint_selection_frame(painter, bounds);
-    paint_handles(painter, handles);
+/// Outlines a selected layer just inside its edges. Interface elements often
+/// sit a point or two apart, so a frame drawn outside one would cross into
+/// its selected neighbour's.
+fn paint_layer_frame(painter: &Painter, bounds: Rect) {
+    painter.rect_stroke(
+        bounds,
+        0.0,
+        Stroke::new(2.0, SELECTION_COLOR),
+        StrokeKind::Inside,
+    );
 }
 
 fn paint_selection_frame(painter: &Painter, bounds: Rect) {

@@ -1,9 +1,10 @@
 use egui::accesskit::Role;
-use egui::{Event, Key, Modifiers, PointerButton};
+use egui::{Event, Key, Modifiers, PointerButton, StrokeKind};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use scattershot_core::{Layer, LayerId, LayerKind, Point, Rect};
 
+use super::super::canvas::SELECTION_COLOR;
 use super::super::tool::Tool;
 use super::{
     Editor, Selection, click, command_drag, drag, harness_with_layers as harness, screen, type_text,
@@ -911,4 +912,63 @@ fn command_dragging_a_selection_copies_every_selected_layer() {
     );
     assert!(document.edits().count() == 2);
     assert_eq!(harness.state().selected_layers(), &[LayerId(2), LayerId(3)]);
+}
+
+/// Every selection-coloured rectangle painted in the last frame, as the area
+/// its stroke covers.
+fn selection_frames(harness: &Harness<'_, Editor>) -> Vec<egui::Rect> {
+    fn collect(shape: &egui::Shape, frames: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, frames)),
+            egui::Shape::Rect(rect) if rect.stroke.color == SELECTION_COLOR => {
+                let width = rect.stroke.width;
+                let reach = match rect.stroke_kind {
+                    StrokeKind::Inside => 0.0,
+                    StrokeKind::Middle => width / 2.0,
+                    StrokeKind::Outside => width,
+                };
+                frames.push(rect.rect.expand(reach));
+            }
+            _ => {}
+        }
+    }
+    let mut frames = Vec::new();
+    for clipped in &harness.output().shapes {
+        collect(&clipped.shape, &mut frames);
+    }
+    frames
+}
+
+#[test]
+fn selection_frames_of_neighbouring_layers_stay_on_their_own_layer() {
+    let top = Layer {
+        source: rect(40.0, 30.0, 120.0, 60.0),
+        ..region()
+    };
+    let bottom = Layer {
+        id: LayerId(1),
+        source: rect(40.0, 62.0, 120.0, 92.0),
+        ..region()
+    };
+    let mut harness = harness(vec![top, bottom]);
+    click(&mut harness, 80.0, 45.0);
+    modified_click(&mut harness, 80.0, 77.0, Modifiers::SHIFT);
+    assert_eq!(harness.state().selected_layers(), &[LayerId(0), LayerId(1)]);
+
+    let on_screen = |left, top, right, bottom| {
+        egui::Rect::from_min_max(screen(&harness, left, top), screen(&harness, right, bottom))
+    };
+    let layers = [
+        on_screen(40.0, 30.0, 120.0, 60.0),
+        on_screen(40.0, 62.0, 120.0, 92.0),
+    ];
+    let group = layers[0].union(layers[1]);
+    let frames = selection_frames(&harness);
+    assert!(frames.len() >= 2, "{frames:?}");
+    for frame in frames {
+        assert!(
+            layers.iter().any(|layer| layer.contains_rect(frame)) || frame.contains_rect(group),
+            "{frame:?} crosses into a neighbouring layer {layers:?}"
+        );
+    }
 }
