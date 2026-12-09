@@ -33,9 +33,13 @@ struct PendingDisplay {
     image: Receiver<Result<Screenshot, CaptureError>>,
 }
 
+pub fn request_permission() {
+    permission::request();
+}
+
 pub fn grab() -> Result<Capture, CaptureError> {
     if !CGPreflightScreenCaptureAccess() {
-        permission::explain_missing_permission();
+        permission::explain_missing();
         return Err(CaptureError::PermissionDenied);
     }
 

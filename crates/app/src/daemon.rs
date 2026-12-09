@@ -44,6 +44,7 @@ pub fn run(hotkey: Option<HotKey>, out: Option<PathBuf>) -> Result<(), String> {
         Box::new(move |creation| {
             let ctx = &creation.egui_ctx;
             capture_session::configure_context(ctx);
+            capture::request_permission();
             let mut bindings = Bindings::new(file.state_path())?;
             let (monitor, updates, mut config) = Monitor::start(file, ctx.clone())?;
             if let Some(hotkey) = overrides.hotkey {

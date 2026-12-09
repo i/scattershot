@@ -17,10 +17,10 @@ mod other;
 mod window_frames;
 
 #[cfg(target_os = "macos")]
-pub use macos::grab;
+pub use macos::{grab, request_permission};
 
 #[cfg(not(target_os = "macos"))]
-pub use other::grab;
+pub use other::{grab, request_permission};
 
 /// Every display, frozen at one instant.
 pub struct Capture {

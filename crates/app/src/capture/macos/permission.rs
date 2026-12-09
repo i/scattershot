@@ -2,15 +2,25 @@ use std::process::Command;
 
 use objc2::{MainThreadMarker, available};
 use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSApplication};
-use objc2_core_graphics::CGRequestScreenCaptureAccess;
+use objc2_core_graphics::{CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess};
 use objc2_foundation::ns_string;
 
 const SCREEN_RECORDING_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 
+/// Lists Scattershot under Screen Recording, so the user has a switch to turn
+/// on. macOS shows its own prompt the first time a binary asks and stays quiet
+/// afterwards, so asking at startup keeps that prompt from stacking on top of
+/// the alert a capture shows.
+pub(super) fn request() {
+    if !CGPreflightScreenCaptureAccess() {
+        CGRequestScreenCaptureAccess();
+    }
+}
+
 /// Tells the user why the capture did nothing. A daemon started by launchd
 /// has no terminal, so without this a denied capture fails silently.
-pub(super) fn explain_missing_permission() {
+pub(super) fn explain_missing() {
     let Some(main_thread) = MainThreadMarker::new() else {
         return;
     };
@@ -32,9 +42,6 @@ pub(super) fn explain_missing_permission() {
     alert.addButtonWithTitle(ns_string!("Open System Settings"));
     alert.addButtonWithTitle(ns_string!("Cancel"));
     if alert.runModal() == NSAlertFirstButtonReturn {
-        // The request is what lists Scattershot in that setting, so the user
-        // has a switch to turn on instead of adding the binary by hand.
-        CGRequestScreenCaptureAccess();
         // Best effort: the alert already said where the setting is.
         let _ = Command::new("/usr/bin/open")
             .arg(SCREEN_RECORDING_SETTINGS)
