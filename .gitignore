@@ -1,3 +1,15 @@
 /target
 /.scattershot
 .DS_Store
+
+# Backups written by rustfmt
+**/*.rs.bk
+
+# Stack traces rustc dumps on an internal compiler error
+rustc-ice-*.txt
+
+# cargo-mutants output
+**/mutants.out*/
+
+# Debug information from MSVC builds
+*.pdb
