@@ -229,6 +229,9 @@ impl eframe::App for Daemon {
             && let Err(error) = self.session.start(capture::grab)
         {
             eprintln!("scattershot: {error}");
+            // A failed capture may have shown a modal alert; shortcut presses
+            // made while it was open must not reopen it straight away.
+            self.pressed.store(false, Ordering::Relaxed);
         }
         self.session.logic(ctx);
     }
