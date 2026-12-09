@@ -19,7 +19,7 @@ That puts **Scattershot.app** in Applications and starts it. It runs in the back
 
 The first time it starts, macOS asks for Screen Recording permission. Turn on **Scattershot** in **System Settings → Privacy & Security → Screen Recording**, then quit it (`killall scattershot`) and open it again from Applications. You only do this once; upgrades keep the permission.
 
-To update: `brew upgrade --cask scattershot`. Homebrew quits Scattershot and opens the new version.
+To update: `brew update && brew upgrade --cask scattershot`. Without `brew update`, Homebrew may not see a new release for up to a day. It quits Scattershot and opens the new version.
 
 Messages and errors go to `~/Library/Logs/Scattershot.log`.
 
