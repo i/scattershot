@@ -34,6 +34,7 @@ pub enum TargetSpec {
 pub struct ChangeSpec {
     pub label: String,
     pub layer: LayerSpec,
+    pub copy: bool,
     /// The layer's position and size in the after image, or `None` if removed.
     pub after: Option<PixelRect>,
     /// Replacement text, if the layer was retyped and is still visible.
@@ -117,6 +118,7 @@ impl Spec {
                         region: layer.source.into(),
                         text: original_text.cloned(),
                     },
+                    copy: document.is_copy(layer.id),
                     after,
                     text,
                 }
@@ -318,6 +320,7 @@ mod tests {
                         },
                         text: Some("Before".to_owned()),
                     },
+                    copy: false,
                     after: Some(PixelRect {
                         x: 15,
                         y: 8,
@@ -337,6 +340,7 @@ mod tests {
                         },
                         text: None,
                     },
+                    copy: false,
                     after: None,
                     text: None,
                 },

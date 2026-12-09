@@ -42,10 +42,16 @@ pub(super) enum ActiveGesture {
 }
 
 impl ActiveGesture {
-    pub fn update(&mut self, document: &mut Document, pointer: Point, keep_aspect: bool) {
+    pub fn update(
+        &mut self,
+        document: &mut Document,
+        pointer: Point,
+        keep_aspect: bool,
+        snap_threshold: Option<f32>,
+    ) {
         match self {
             Self::Mark { gesture, .. } => gesture.update(document, pointer, keep_aspect),
-            Self::Layer(drag) => drag.update(document, pointer, keep_aspect),
+            Self::Layer(drag) => drag.update(document, pointer, keep_aspect, snap_threshold),
         }
     }
 }
@@ -265,7 +271,7 @@ fn corner_scale(anchor: Point, pointer: Point, direction: Point, original: Size)
     (width / original.width).max(height / original.height)
 }
 
-fn corner_room(anchor: Point, direction: Point, image: Size) -> Size {
+pub(super) fn corner_room(anchor: Point, direction: Point, image: Size) -> Size {
     Size::new(
         if direction.x < 0.0 {
             anchor.x

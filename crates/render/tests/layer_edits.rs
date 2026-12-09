@@ -164,6 +164,108 @@ fn moving_a_button_restores_its_background_and_copies_its_pixels() {
 }
 
 #[test]
+fn pasted_copies_keep_the_original_and_draw_on_top_in_paste_order() {
+    let original = rect(2, 1, 3, 2);
+    let moved = rect(3, 4, 3, 2);
+    let mut document = Document::new(12, 6);
+    document.set_layers(vec![
+        Layer {
+            id: LayerId(0),
+            source: original,
+            kind: LayerKind::Region,
+            parent: None,
+        },
+        Layer {
+            id: LayerId(1),
+            source: moved,
+            kind: LayerKind::Region,
+            parent: None,
+        },
+    ]);
+    document.paste(LayerId(0), rect(7, 2, 3, 2));
+    document.paste(LayerId(1), rect(9, 2, 3, 2));
+    document.set_edit(
+        LayerId(1),
+        LayerEdit {
+            target: rect(6, 2, 3, 2),
+            text: None,
+            removed: false,
+        },
+    );
+    let background = [255; 4];
+    let red = [160, 32, 46, 255];
+    let green = [17, 193, 108, 255];
+    let mut rgba = [background; 12 * 6];
+    for row in &mut rgba.as_chunks_mut::<12>().0[1..3] {
+        row[2..5].fill(red);
+    }
+    for row in &mut rgba.as_chunks_mut::<12>().0[4..6] {
+        row[3..6].fill(green);
+    }
+
+    let result = after(&document, rgba.as_flattened());
+
+    for y in 0..6 {
+        for x in 0..12 {
+            let expected = match (x, y) {
+                (2..=4, 1..=2) | (7..=8, 2..=3) => red,
+                (6 | 9..=11, 2..=3) => green,
+                _ => background,
+            };
+            assert_eq!(pixel(&result, x, y), expected, "pixel ({x}, {y})");
+        }
+    }
+}
+
+#[test]
+fn a_retyped_copy_draws_replacement_text_without_erasing_the_original() {
+    let background = [220, 200, 180, 255];
+    let ink = [35, 70, 150, 255];
+    let mut rgba = [background; 30 * 14];
+    for row in &mut rgba.as_chunks_mut::<30>().0[4..10] {
+        row[3..6].fill(ink);
+    }
+    let mut document = Document::new(30, 14);
+    document.set_layers(vec![Layer {
+        id: LayerId(0),
+        source: rect(2, 2, 10, 10),
+        kind: LayerKind::Text { text: "I".into() },
+        parent: None,
+    }]);
+    let target = rect(16, 1, 12, 12);
+    let copy = document.paste(LayerId(0), target);
+    document.set_edit(
+        copy,
+        LayerEdit {
+            target,
+            text: Some("M".into()),
+            removed: false,
+        },
+    );
+
+    let result = after(&document, rgba.as_flattened());
+
+    let replacement = retyped_text(
+        30,
+        14,
+        rgba.as_flattened(),
+        document.layer(copy).unwrap(),
+        "M",
+        target,
+    );
+    for y in 0..12 {
+        for x in 0..12 {
+            assert_eq!(pixel(&result, x + 16, y + 1), pixel(&replacement, x, y));
+        }
+    }
+    for y in 2..12 {
+        for x in 2..12 {
+            assert_eq!(pixel(&result, x, y), rgba[(y * 30 + x) as usize]);
+        }
+    }
+}
+
+#[test]
 fn swapping_sibling_layers_preserves_both_at_their_targets() {
     let first = rect(2, 2, 3, 2);
     let second = rect(8, 2, 3, 2);

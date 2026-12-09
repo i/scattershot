@@ -95,6 +95,168 @@ fn select_siblings(harness: &mut Harness<'_, Editor>) {
     modified_click(harness, 240.0, 60.0, Modifiers::SHIFT);
 }
 
+fn command_key(harness: &mut Harness<'_, Editor>, key: Key) {
+    harness.key_press_modifiers(Modifiers::COMMAND, key);
+    harness.run();
+}
+
+fn paste_at(harness: &mut Harness<'_, Editor>, x: f32, y: f32) {
+    harness.hover_at(screen(harness, x, y));
+    command_key(harness, Key::V);
+}
+
+#[test]
+fn pasting_selected_layers_centers_the_group_and_is_one_undo_step() {
+    let mut harness = harness(sibling_layers());
+    select_siblings(&mut harness);
+    assert_eq!(harness.state().selected_layers(), [LayerId(0), LayerId(1)]);
+    harness.event(Event::Copy);
+    harness.run();
+    assert_eq!(
+        harness.state().status,
+        "Copied 2 layers. Cmd+V pastes them."
+    );
+
+    paste_at(&mut harness, 240.0, 115.0);
+    let editor = harness.state();
+    let [first, second] = editor.document.copies() else {
+        panic!("both selected layers should be pasted");
+    };
+    let pasted = [first.id, second.id];
+    assert_eq!(editor.selected_layers(), pasted);
+    assert_eq!(
+        editor.document.edit(first.id).unwrap().target,
+        rect(120.0, 85.0, 200.0, 145.0)
+    );
+    assert_eq!(
+        editor.document.edit(second.id).unwrap().target,
+        rect(280.0, 85.0, 360.0, 145.0)
+    );
+
+    command_key(&mut harness, Key::Z);
+    assert!(harness.state().document.copies().is_empty());
+    assert!(harness.state().selected_layers().is_empty());
+
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    harness.run();
+    assert!(
+        pasted
+            .iter()
+            .all(|&id| harness.state().document.layer(id).is_some())
+    );
+}
+
+#[test]
+fn pasting_without_a_pointer_offsets_from_the_last_paste_until_the_image_edge() {
+    let mut layer = region();
+    layer.source = rect(300.0, 100.0, 375.0, 175.0);
+    let mut harness = harness(vec![layer]);
+    click(&mut harness, 330.0, 130.0);
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(0)));
+    command_key(&mut harness, Key::C);
+    harness.key_press(Key::V);
+    harness.run();
+    harness.event(Event::PointerGone);
+    harness.run();
+
+    command_key(&mut harness, Key::V);
+    assert_eq!(harness.state().tool, super::super::tool::Tool::Layers);
+    harness.event(Event::Paste("System clipboard contents".into()));
+    harness.run();
+
+    let doc = &harness.state().document;
+    let [first, second] = doc.copies() else {
+        panic!("each paste should create a copy");
+    };
+    assert_eq!(
+        doc.edit(first.id).unwrap().target,
+        rect(316.0, 116.0, 391.0, 191.0)
+    );
+    assert_eq!(
+        doc.edit(second.id).unwrap().target,
+        rect(325.0, 125.0, 400.0, 200.0)
+    );
+}
+
+#[test]
+fn dragging_a_pasted_copy_moves_it_without_editing_the_original() {
+    let mut harness = harness(vec![region()]);
+    let copy = harness
+        .state_mut()
+        .document
+        .paste(LayerId(0), rect(140.0, 60.0, 220.0, 120.0));
+
+    drag_pixels(&mut harness, (180.0, 90.0), (209.0, 112.0));
+
+    let doc = &harness.state().document;
+    assert_eq!(
+        doc.edit(copy).unwrap().target,
+        rect(169.0, 82.0, 249.0, 142.0)
+    );
+    assert!(doc.edit(LayerId(0)).is_none());
+}
+
+#[test]
+fn delete_removes_a_copy_outright_in_a_mixed_selection() {
+    let mut harness = harness(vec![region()]);
+    let copy = harness
+        .state_mut()
+        .document
+        .paste(LayerId(0), rect(180.0, 30.0, 260.0, 90.0));
+    click(&mut harness, 220.0, 60.0);
+    modified_click(&mut harness, 80.0, 60.0, Modifiers::SHIFT);
+
+    harness.key_press(Key::Delete);
+    harness.run();
+
+    let doc = &harness.state().document;
+    assert!(doc.layer(copy).is_none());
+    assert!(doc.edit(LayerId(0)).unwrap().removed);
+
+    command_key(&mut harness, Key::Z);
+    let doc = &harness.state().document;
+    assert!(doc.layer(copy).is_some());
+    assert!(doc.edit(LayerId(0)).is_none());
+}
+
+#[test]
+fn retyping_a_text_copy_changes_only_the_copy_and_pastes_text_into_the_entry() {
+    let mut layer = region();
+    layer.kind = LayerKind::Text {
+        text: "Original".into(),
+    };
+    let mut harness = harness(vec![layer]);
+    click(&mut harness, 80.0, 60.0);
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(0)));
+    command_key(&mut harness, Key::C);
+    paste_at(&mut harness, 260.0, 130.0);
+    let copy = harness.state().selected_layer().unwrap();
+
+    harness.key_press(Key::Enter);
+    harness.run();
+    harness.event(Event::Paste("Pasted".into()));
+    harness.run();
+    // While typing, Cmd+V is the text field's paste, not a layer paste.
+    assert!(
+        harness
+            .state()
+            .text_entry
+            .as_ref()
+            .unwrap()
+            .buffer
+            .contains("Pasted")
+    );
+    assert_eq!(harness.state().document.copies().len(), 1);
+
+    command_key(&mut harness, Key::A);
+    type_text(&mut harness, "Replacement");
+    harness.key_press(Key::Enter);
+    harness.run();
+    let doc = &harness.state().document;
+    assert_eq!(doc.edit(copy).unwrap().text.as_deref(), Some("Replacement"));
+    assert!(doc.edit(LayerId(0)).is_none());
+}
+
 #[test]
 fn shift_click_adds_and_toggles_sibling_layers() {
     let mut harness = harness(sibling_layers());

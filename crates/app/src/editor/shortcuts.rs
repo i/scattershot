@@ -6,15 +6,18 @@ use super::tool::Tool;
 pub(super) const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 pub(super) const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
-pub(super) const COPY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::C);
 pub(super) const COPY_AND_FINISH: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
 pub(super) const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+const COPY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::C);
+const PASTE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::V);
 const FIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0);
+const GUIDES: Key = Key::G;
 
 /// Runs before any widget sees the frame's keys, so Copy and Save can finish
 /// an open text entry and Cmd+Enter is not handled by the text widget.
 pub(super) fn handle(editor: &mut Editor, ui: &Ui) {
+    let editing_text = editor.text_entry.is_some() || ui.text_edit_focused();
     if ui.input_mut(|input| input.consume_shortcut(&COPY_AND_FINISH)) {
         editor.copy();
     }
@@ -22,9 +25,13 @@ pub(super) fn handle(editor: &mut Editor, ui: &Ui) {
         editor.save();
     }
     // Escape can clear egui focus before these shortcuts see the frame.
-    if editor.text_entry.is_some() || ui.text_edit_focused() {
+    if editing_text {
         return;
     }
+
+    // Only past the text-entry return: while typing, Cmd+V is the text field's
+    // own paste. egui-winit may deliver it as a clipboard event, not a key.
+    let paste = consume_clipboard_shortcut(ui, &PASTE, |event| matches!(event, Event::Paste(_)));
 
     // Redo first: undo's pattern also matches with Shift held.
     if ui.input_mut(|input| input.consume_shortcut(&REDO)) {
@@ -32,14 +39,15 @@ pub(super) fn handle(editor: &mut Editor, ui: &Ui) {
     } else if ui.input_mut(|input| input.consume_shortcut(&UNDO)) {
         editor.undo();
     }
-    let copy = ui.input_mut(|input| {
-        // egui-winit emits Copy instead of a key event for Cmd+C.
-        let event_count = input.events.len();
-        input.events.retain(|event| !matches!(event, Event::Copy));
-        (event_count != input.events.len()) | input.consume_shortcut(&COPY)
-    });
-    if copy {
+    if consume_clipboard_shortcut(ui, &COPY, |event| matches!(event, Event::Copy))
+        && !editor.copy_layers()
+    {
         editor.copy();
+    }
+    if paste {
+        let pointer = ui.input(|input| input.pointer.hover_pos());
+        let image_pointer = pointer.and_then(|pointer| editor.viewport.image_at(pointer));
+        editor.paste_layers(image_pointer);
     }
     if ui.input_mut(|input| input.consume_shortcut(&FIT)) {
         editor.viewport.refit();
@@ -70,9 +78,25 @@ pub(super) fn handle(editor: &mut Editor, ui: &Ui) {
         }
     }
 
+    if ui.input_mut(|input| input.consume_key(Modifiers::NONE, GUIDES)) {
+        editor.toggle_smart_guides();
+    }
+
     for tool in Tool::ALL {
         if ui.input_mut(|input| input.consume_key(Modifiers::NONE, tool.key())) {
             editor.set_tool(tool);
         }
     }
+}
+
+fn consume_clipboard_shortcut(
+    ui: &Ui,
+    shortcut: &KeyboardShortcut,
+    matches_event: impl Fn(&Event) -> bool,
+) -> bool {
+    ui.input_mut(|input| {
+        let event_count = input.events.len();
+        input.events.retain(|event| !matches_event(event));
+        (event_count != input.events.len()) | input.consume_shortcut(shortcut)
+    })
 }

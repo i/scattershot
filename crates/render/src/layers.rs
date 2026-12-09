@@ -26,12 +26,16 @@ pub enum Stamp<'a> {
     },
 }
 
-/// All source patches, then all surviving layer contents, each in document
-/// edit order. Patches must not erase contents moved onto another layer's source.
+/// Detected source patches, then surviving contents in document edit order
+/// (detected layers, then copies). Patches must not erase moved contents.
 pub fn after_stamps(document: &Document) -> Vec<Stamp<'_>> {
     let edits = document.edits();
     let mut stamps = Vec::with_capacity(edits.size_hint().0 * 2);
-    stamps.extend(edits.map(|(layer, _)| Stamp::Patch { layer }));
+    stamps.extend(
+        edits
+            .take_while(|(layer, _)| !document.is_copy(layer.id))
+            .map(|(layer, _)| Stamp::Patch { layer }),
+    );
     stamps.extend(
         document
             .edits()

@@ -6,7 +6,7 @@ use scattershot_core::Color;
 
 use super::Editor;
 use super::canvas::{SELECTION_COLOR, color32};
-use super::shortcuts::{COPY, COPY_AND_FINISH, REDO, SAVE, UNDO};
+use super::shortcuts::{COPY_AND_FINISH, REDO, SAVE, UNDO};
 use super::tool::Tool;
 
 pub(super) const PALETTE: [(&str, Color); 8] = [
@@ -80,12 +80,11 @@ pub(super) fn show(editor: &mut Editor, ui: &mut Ui) {
         {
             editor.save();
         }
-        let copy_hint = format!(
-            "{} or {}",
-            ui.ctx().format_shortcut(&COPY),
-            ui.ctx().format_shortcut(&COPY_AND_FINISH)
-        );
-        if ui.button("Copy").on_hover_text(copy_hint).clicked() {
+        if ui
+            .button("Copy")
+            .on_hover_text(ui.ctx().format_shortcut(&COPY_AND_FINISH))
+            .clicked()
+        {
             editor.copy();
         }
     });

@@ -107,6 +107,25 @@ fn describe_change(change: &ChangeSpec) -> String {
 
     let moved = source.x != target.x || source.y != target.y;
     let resized = source.width != target.width || source.height != target.height;
+    if change.copy {
+        write!(description, "add a copy at ({}, {})", target.x, target.y)
+            .expect("writing to a String cannot fail");
+        if resized {
+            write!(
+                description,
+                " resized to {}x{}",
+                target.width, target.height
+            )
+            .expect("writing to a String cannot fail");
+        }
+        if let Some(text) = &change.text {
+            write!(description, " with the text \"{text}\"")
+                .expect("writing to a String cannot fail");
+        }
+        description.push('.');
+        return description;
+    }
+
     if resized {
         write!(description, "resize to {}x{}", target.width, target.height)
             .expect("writing to a String cannot fail");
@@ -393,6 +412,65 @@ mod tests {
                  \n\
                  - Annotated: /tmp/export/annotated.png\n",
             )
+        );
+    }
+
+    #[test]
+    fn edit_prompt_letters_copies_after_detected_changes_and_describes_their_edits() {
+        let mut document = Document::new(800, 600);
+        let source = Rect::from_corners(Point::new(120.0, 40.0), Point::new(420.0, 88.0));
+        let label = Rect::from_corners(Point::new(120.0, 100.0), Point::new(420.0, 148.0));
+        document.set_layers(vec![
+            Layer {
+                id: LayerId(0),
+                source,
+                kind: LayerKind::Region,
+                parent: None,
+            },
+            Layer {
+                id: LayerId(1),
+                source: label,
+                kind: LayerKind::Text { text: "OK".into() },
+                parent: None,
+            },
+        ]);
+        let target = |y: f32, width: f32| {
+            Rect::from_corners(Point::new(440.0, y), Point::new(440.0 + width, y + 48.0))
+        };
+        document.paste(LayerId(0), target(40.0, 300.0));
+        for (y, width) in [(100.0, 300.0), (160.0, 320.0)] {
+            let target = target(y, width);
+            let copy = document.paste(LayerId(1), target);
+            document.set_edit(
+                copy,
+                LayerEdit {
+                    target,
+                    text: Some("Cancel".into()),
+                    removed: false,
+                },
+            );
+        }
+        document.paste(LayerId(0), target(220.0, 320.0));
+        document.set_edit(
+            LayerId(0),
+            LayerEdit {
+                target: source,
+                text: None,
+                removed: true,
+            },
+        );
+
+        let markdown = prompt_markdown(&Spec::new(&document), None);
+
+        assert!(
+            markdown.ends_with(
+                "A. Region at (120, 40) 300x48: remove it.\n\
+             B. Region at (120, 40) 300x48: add a copy at (440, 40).\n\
+             C. Text \"OK\" at (120, 100) 300x48: add a copy at (440, 100) with the text \"Cancel\".\n\
+             D. Text \"OK\" at (120, 100) 300x48: add a copy at (440, 160) resized to 320x48 with the text \"Cancel\".\n\
+             E. Region at (120, 40) 300x48: add a copy at (440, 220) resized to 320x48.\n"
+            ),
+            "{markdown}"
         );
     }
 }

@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 
-use crate::{Annotation, AnnotationId, Layer, LayerEdit, LayerId, Shape, Size, Style};
+use crate::{Annotation, AnnotationId, Layer, LayerEdit, LayerId, Rect, Shape, Size, Style};
 
-/// What the user did to one screenshot: the marks drawn over it and the edits
-/// made to its detected layers. The pixels are not held here: the screenshot
-/// is immutable input, and every coordinate is one of its pixels.
+/// What the user did to one screenshot: the marks drawn over it, the edits
+/// made to its detected layers, and the copies of layers pasted onto it. The
+/// pixels are not held here: the screenshot is immutable input, and every
+/// coordinate is one of its pixels.
 #[derive(Clone, Debug)]
 pub struct Document {
     width: u32,
@@ -12,14 +13,17 @@ pub struct Document {
     annotations: Vec<Annotation>,
     next_id: u64,
     layers: Vec<Layer>,
+    copies: Vec<Layer>,
+    next_copy_id: u32,
     edits: BTreeMap<LayerId, LayerEdit>,
 }
 
-/// Everything undo restores. Layers are not in it: they are detected once and
-/// never change.
+/// Everything undo restores. Detected layers are not in it: they are
+/// detected once and never change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     annotations: Vec<Annotation>,
+    copies: Vec<Layer>,
     edits: BTreeMap<LayerId, LayerEdit>,
 }
 
@@ -31,6 +35,8 @@ impl Document {
             annotations: Vec::new(),
             next_id: 1,
             layers: Vec::new(),
+            copies: Vec::new(),
+            next_copy_id: 0,
             edits: BTreeMap::new(),
         }
     }
@@ -78,20 +84,24 @@ impl Document {
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             annotations: self.annotations.clone(),
+            copies: self.copies.clone(),
             edits: self.edits.clone(),
         }
     }
 
-    /// Swaps in an earlier state, as undo and redo do. The id counter is kept,
-    /// so an id handed out after the swap is still new.
+    /// Swaps in an earlier state, as undo and redo do. The id counters are
+    /// kept, so an id handed out after the swap is still new.
     pub fn restore(&mut self, snapshot: Snapshot) {
         self.annotations = snapshot.annotations;
+        self.copies = snapshot.copies;
         self.edits = snapshot.edits;
     }
 
     /// Whether the document is in the state `snapshot` recorded.
     pub fn is_at(&self, snapshot: &Snapshot) -> bool {
-        self.annotations == snapshot.annotations && self.edits == snapshot.edits
+        self.annotations == snapshot.annotations
+            && self.copies == snapshot.copies
+            && self.edits == snapshot.edits
     }
 
     /// Each annotation with its note number. Notes are numbered from 1 in
@@ -124,33 +134,90 @@ impl Document {
                 "a parent comes before its children"
             );
         }
+        self.next_copy_id = layers.len() as u32;
         self.layers = layers;
     }
 
+    /// Detected layers, in id order.
     pub fn layers(&self) -> &[Layer] {
         &self.layers
     }
 
+    /// Pasted copies, in paste order. Each is drawn over every detected layer
+    /// and every earlier copy.
+    pub fn copies(&self) -> &[Layer] {
+        &self.copies
+    }
+
+    /// Detected layers, then copies: bottom to top.
+    pub fn all_layers(&self) -> impl Iterator<Item = &Layer> {
+        self.layers.iter().chain(&self.copies)
+    }
+
+    /// A detected layer or a copy.
     pub fn layer(&self, id: LayerId) -> Option<&Layer> {
-        self.layers.get(id.0 as usize)
+        self.layers
+            .get(id.0 as usize)
+            .or_else(|| self.copies.iter().find(|copy| copy.id == id))
+    }
+
+    pub fn is_copy(&self, id: LayerId) -> bool {
+        id.0 as usize >= self.layers.len()
+    }
+
+    /// Pastes a copy of `of` at `target`, carrying its replacement text if it
+    /// was retyped. The copy reads the same source pixels as `of`, sits in no
+    /// layer and contains none, so it can always be edited.
+    pub fn paste(&mut self, of: LayerId, target: Rect) -> LayerId {
+        let original = self.layer(of).expect("the copied layer exists");
+        let copy = Layer {
+            id: LayerId(self.next_copy_id),
+            source: original.source,
+            kind: original.kind.clone(),
+            parent: None,
+        };
+        let edit = LayerEdit {
+            target,
+            text: self.edits.get(&of).and_then(|edit| edit.text.clone()),
+            removed: false,
+        };
+        self.next_copy_id += 1;
+        let id = copy.id;
+        self.copies.push(copy);
+        self.set_edit(id, edit);
+        id
+    }
+
+    /// Deletes a copy outright: unlike a detected layer, it has no original
+    /// position to leave empty.
+    pub fn remove_copy(&mut self, id: LayerId) {
+        assert!(self.is_copy(id), "only copies are deleted outright");
+        self.copies.retain(|copy| copy.id != id);
+        self.edits.remove(&id);
     }
 
     pub fn edit(&self, id: LayerId) -> Option<&LayerEdit> {
         self.edits.get(&id)
     }
 
-    /// Every edited layer with its edit, in layer order.
+    /// Every edited layer with its edit: detected layers in id order, then
+    /// copies in paste order.
     pub fn edits(&self) -> impl Iterator<Item = (&Layer, &LayerEdit)> {
         self.edits
             .iter()
-            .map(|(id, edit)| (&self.layers[id.0 as usize], edit))
+            .map(|(&id, edit)| (self.layer(id).expect("every edit belongs to a layer"), edit))
     }
 
     /// Records how `id` should look. An edit that changes nothing is dropped,
     /// so dragging a layer back to where it was leaves no change behind.
     pub fn set_edit(&mut self, id: LayerId, edit: LayerEdit) {
         assert!(self.is_editable(id), "edits never nest: see is_editable");
-        if edit.changes(&self.layers[id.0 as usize]) {
+        assert!(
+            !(edit.removed && self.is_copy(id)),
+            "copies are deleted with remove_copy"
+        );
+        let layer = self.layer(id).expect("the edited layer exists");
+        if edit.changes(layer) {
             self.edits.insert(id, edit);
         } else {
             self.edits.remove(&id);
@@ -168,7 +235,7 @@ impl Document {
 
     /// Whether `inner` is a descendant of `outer`.
     fn contains(&self, outer: LayerId, inner: LayerId) -> bool {
-        let mut current = self.layers[inner.0 as usize].parent;
+        let mut current = self.layer(inner).expect("the layer exists").parent;
         while let Some(parent) = current {
             if parent == outer {
                 return true;
@@ -264,6 +331,67 @@ mod tests {
         let back = LayerEdit::unchanged(document.layer(LayerId(0)).unwrap());
         document.set_edit(LayerId(0), back);
 
+        assert_eq!(document.edits().count(), 0);
+    }
+
+    #[test]
+    fn a_copy_carries_the_retyped_text_and_stays_editable_inside_an_edited_layer() {
+        let mut document = Document::new(100, 100);
+        document.set_layers(vec![
+            layer(0, None, 0.0, 90.0),
+            Layer {
+                kind: LayerKind::Text {
+                    text: "Save".into(),
+                },
+                ..layer(1, Some(0), 10.0, 20.0)
+            },
+        ]);
+        let source = document.layer(LayerId(1)).unwrap().source;
+        document.set_edit(
+            LayerId(1),
+            LayerEdit {
+                target: source,
+                text: Some("Cancel".into()),
+                removed: false,
+            },
+        );
+
+        let copy = document.paste(LayerId(1), source.translate(30.0, 0.0));
+
+        assert_eq!(document.layer(copy).unwrap().source, source);
+        assert_eq!(document.layer(copy).unwrap().parent, None);
+        assert_eq!(document.edit(copy).unwrap().text.as_deref(), Some("Cancel"));
+        // The copy sits in no layer, so editing its original does not lock it.
+        assert!(document.is_editable(copy));
+        assert_eq!(document.edits().count(), 2);
+    }
+
+    #[test]
+    fn undoing_a_paste_removes_the_copy_and_its_id_is_not_reused() {
+        let mut document = Document::new(100, 100);
+        document.set_layers(vec![layer(0, None, 10.0, 20.0)]);
+        let source = document.layer(LayerId(0)).unwrap().source;
+        let before = document.snapshot();
+        let undone = document.paste(LayerId(0), source.translate(40.0, 0.0));
+        document.restore(before);
+
+        assert!(document.copies().is_empty());
+        assert_eq!(document.edits().count(), 0);
+        assert_ne!(
+            document.paste(LayerId(0), source.translate(40.0, 0.0)),
+            undone
+        );
+    }
+
+    #[test]
+    fn removing_a_copy_deletes_it_and_its_edit() {
+        let mut document = Document::new(100, 100);
+        document.set_layers(vec![layer(0, None, 10.0, 20.0)]);
+        let source = document.layer(LayerId(0)).unwrap().source;
+        let copy = document.paste(LayerId(0), source.translate(40.0, 0.0));
+        document.remove_copy(copy);
+
+        assert!(document.layer(copy).is_none());
         assert_eq!(document.edits().count(), 0);
     }
 }

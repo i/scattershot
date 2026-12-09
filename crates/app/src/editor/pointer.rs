@@ -9,6 +9,9 @@ use super::{Editor, Selection};
 /// Screen points, so handles remain reachable however far the view zooms out.
 const GRAB_RADIUS: f32 = 8.0;
 
+/// Screen points, so snapping has the same reach at every zoom level.
+const SNAP_THRESHOLD: f32 = 6.0;
+
 /// How far outside a mark's visible parts a press still selects it, in screen points.
 const HIT_SLOP: f32 = 4.0;
 
@@ -31,8 +34,10 @@ impl Editor {
             if (response.dragged_by(PointerButton::Primary) || stopped)
                 && let Some(active) = &mut self.gesture
             {
-                let keep_aspect = ctx.input(|input| input.modifiers.shift);
-                active.update(&mut self.document, pointer, keep_aspect);
+                let modifiers = ctx.input(|input| input.modifiers);
+                let snap_threshold = (self.smart_guides && !modifiers.command)
+                    .then(|| view.length_to_image(SNAP_THRESHOLD));
+                active.update(&mut self.document, pointer, modifiers.shift, snap_threshold);
             }
             if response.clicked_by(PointerButton::Primary) {
                 self.click(ctx, pointer, response.double_clicked());

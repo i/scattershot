@@ -1,12 +1,16 @@
+mod guides;
 mod layers;
+
+use std::sync::mpsc;
 
 use egui::{Event, Key, Modifiers, Pos2, vec2};
 use egui_kittest::{
     Harness,
     kittest::{NodeT as _, Queryable as _},
 };
-use scattershot_core::{Layer, NoteTarget, Point, Shape};
+use scattershot_core::{Layer, LayerId, LayerKind, NoteTarget, Point, Rect, Shape};
 
+use super::detection::DetectedLayers;
 use super::{Detection, Editor, Selection};
 use crate::screenshot::Screenshot;
 
@@ -15,6 +19,10 @@ fn harness() -> Harness<'static, Editor> {
 }
 
 fn harness_with_layers(layers: Vec<Layer>) -> Harness<'static, Editor> {
+    harness_with_detection(layers, None)
+}
+
+fn harness_with_detection(layers: Vec<Layer>, notice: Option<&str>) -> Harness<'static, Editor> {
     let (width, height) = (400, 200);
     let screenshot = Screenshot {
         name: "fixture".into(),
@@ -23,14 +31,43 @@ fn harness_with_layers(layers: Vec<Layer>) -> Harness<'static, Editor> {
         rgba: vec![255; (width * height * 4) as usize],
     };
     let mut editor = Editor::new(screenshot, std::env::temp_dir());
-    editor.document.set_layers(layers);
-    editor.detection = Detection::Complete { notice: None };
+    let (sender, receiver) = mpsc::channel();
+    assert!(
+        sender
+            .send(DetectedLayers {
+                layers,
+                notice: notice.map(str::to_owned),
+            })
+            .is_ok()
+    );
+    editor.detection = Detection::Finding(receiver);
     let mut harness = Harness::builder()
         .with_size(vec2(800.0, 600.0))
         .with_step_dt(1.0 / 60.0)
         .build_ui_state(|ui, editor: &mut Editor| editor.ui(ui), editor);
     harness.run();
     harness
+}
+
+#[test]
+fn the_editor_opens_in_layers_mode_with_the_layer_shortcuts() {
+    let layer = Layer {
+        id: LayerId(0),
+        parent: None,
+        kind: LayerKind::Region,
+        source: Rect::from_corners(Point::new(40.0, 30.0), Point::new(120.0, 90.0)),
+    };
+    let mut harness = harness_with_layers(vec![layer]);
+    assert_eq!(harness.state().status, super::layers::HINT);
+
+    click(&mut harness, 80.0, 60.0);
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(0)));
+}
+
+#[test]
+fn a_detection_notice_takes_precedence_over_the_default_layers_hint() {
+    let harness = harness_with_detection(Vec::new(), Some("OCR unavailable."));
+    assert_eq!(harness.state().status, "OCR unavailable.");
 }
 
 fn screen(harness: &Harness<'_, Editor>, x: f32, y: f32) -> Pos2 {
@@ -100,6 +137,8 @@ fn drawing_an_arrow_follows_the_drag_in_image_pixels() {
 #[test]
 fn a_click_with_the_note_tool_pins_a_note_and_takes_its_comment() {
     let mut harness = harness();
+    harness.key_press(Key::N);
+    harness.run();
 
     click(&mut harness, 100.0, 80.0);
     type_text(&mut harness, "Misaligned");
@@ -126,6 +165,8 @@ fn a_click_with_the_note_tool_pins_a_note_and_takes_its_comment() {
 #[test]
 fn clicking_away_from_an_open_comment_closes_it_without_pinning_another() {
     let mut harness = harness();
+    harness.key_press(Key::N);
+    harness.run();
 
     click(&mut harness, 100.0, 80.0);
     type_text(&mut harness, "Too tight");
@@ -238,6 +279,8 @@ fn dragging_a_text_corner_resizes_the_export_sprite_around_its_opposite_corner()
 #[test]
 fn shift_enter_adds_a_newline_and_enter_finishes_the_comment() {
     let mut harness = harness();
+    harness.key_press(Key::N);
+    harness.run();
     click(&mut harness, 100.0, 80.0);
     type_text(&mut harness, "First line");
 
@@ -258,6 +301,8 @@ fn shift_enter_adds_a_newline_and_enter_finishes_the_comment() {
 #[test]
 fn escape_finishes_typing_without_deselecting_the_note() {
     let mut harness = harness();
+    harness.key_press(Key::N);
+    harness.run();
     click(&mut harness, 100.0, 80.0);
     type_text(&mut harness, "Keep selected");
     let id = harness.state().document.annotations()[0].id;
@@ -306,6 +351,8 @@ fn double_click_with_select_reopens_text_and_undo_restores_the_original() {
 #[test]
 fn toolbar_undo_while_typing_removes_the_new_note_and_its_comment() {
     let mut harness = harness();
+    harness.key_press(Key::N);
+    harness.run();
     click(&mut harness, 100.0, 80.0);
     type_text(&mut harness, "Undo both together");
     let note = shapes(&harness);
@@ -467,6 +514,8 @@ fn redo_mid_drag_cancels_the_move_and_preserves_the_redo_step() {
 #[test]
 fn backspace_edits_the_comment_and_delete_removes_the_selection_after_typing() {
     let mut harness = harness();
+    harness.key_press(Key::N);
+    harness.run();
     click(&mut harness, 100.0, 80.0);
     type_text(&mut harness, "Notes");
     harness.key_press(Key::Backspace);

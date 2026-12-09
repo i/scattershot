@@ -5,7 +5,7 @@ use super::layer_drag::LayerDrag;
 use super::text_entry::{EntryTarget, TextEntry};
 use super::{Editor, Selection};
 
-pub(super) const HINT: &str = "Drag to move, corners to resize (Shift keeps proportions), Shift+click to add, double-click for the parent, Enter to retype, or Delete to remove.";
+pub(super) const HINT: &str = "Drag to move or resize · Shift+click to add · Cmd+C/V to copy/paste · Enter to retype · Delete to remove";
 
 pub(super) const NESTED_SELECTION: &str =
     "Cannot select a layer together with its parent or descendant.";
@@ -42,18 +42,21 @@ impl Editor {
                     self.add_selected_layer(id);
                 }
             }
-        } else if let Some(id) = self.selected_at(point) {
-            if double
-                && let Some(parent) = self
-                    .document
-                    .layer(id)
-                    .expect("the selected layer exists")
-                    .parent
-            {
-                self.select_layer(Some(parent));
-            }
         } else {
-            self.select_layer(hit(&self.document, point));
+            match self.target_at(point) {
+                Some(id) if self.selected_layers().contains(&id) => {
+                    if double
+                        && let Some(parent) = self
+                            .document
+                            .layer(id)
+                            .expect("the selected layer exists")
+                            .parent
+                    {
+                        self.select_layer(Some(parent));
+                    }
+                }
+                id => self.select_layer(id),
+            }
         }
     }
 
@@ -77,8 +80,11 @@ impl Editor {
             if !self.selected_layers().contains(&id) && !self.add_selected_layer(id) {
                 return None;
             }
-        } else if self.selected_at(press).is_none() {
-            self.select_layer(hit(&self.document, press));
+        } else {
+            let target = self.target_at(press);
+            if !target.is_some_and(|id| self.selected_layers().contains(&id)) {
+                self.select_layer(target);
+            }
         }
 
         let ids = self.selected_layers();
@@ -101,7 +107,9 @@ impl Editor {
         };
         self.history.record(&self.document);
         for &id in ids {
-            if self.document.is_editable(id) {
+            if self.document.is_copy(id) {
+                self.document.remove_copy(id);
+            } else if self.document.is_editable(id) {
                 let mut edit = current_edit(&self.document, id);
                 edit.removed = true;
                 self.document.set_edit(id, edit);
@@ -152,7 +160,10 @@ impl Editor {
 
     pub(super) fn clear_layer_selection_notice(&mut self) {
         if self.status == NESTED_SELECTION {
-            HINT.clone_into(&mut self.status);
+            self.detection
+                .notice()
+                .unwrap_or(HINT)
+                .clone_into(&mut self.status);
         }
     }
 
@@ -180,6 +191,19 @@ impl Editor {
             self.select_layer(Some(id));
         }
         true
+    }
+
+    fn target_at(&self, point: Point) -> Option<LayerId> {
+        let selected = self.selected_at(point);
+        if selected.is_some() && self.document.copies().is_empty() {
+            return selected;
+        }
+        let target = hit(&self.document, point);
+        if target.is_some_and(|id| self.document.is_copy(id)) {
+            target
+        } else {
+            selected.or(target)
+        }
     }
 
     fn selected_at(&self, point: Point) -> Option<LayerId> {
@@ -226,17 +250,22 @@ pub(super) fn current_edit(document: &Document, id: LayerId) -> LayerEdit {
 }
 
 pub(super) fn hit(document: &Document, point: Point) -> Option<LayerId> {
-    document
-        .layers()
-        .iter()
-        .rev()
-        .filter_map(|layer| {
-            let rect = visible_rect(document, layer)?;
-            rect.contains(point)
-                .then_some((layer.id, rect.width() * rect.height()))
-        })
-        .min_by(|(_, a), (_, b)| a.total_cmp(b))
-        .map(|(id, _)| id)
+    let mut top_copy = None;
+    let mut smallest_detected = None;
+    for layer in document.all_layers() {
+        let Some(rect) = visible_rect(document, layer).filter(|rect| rect.contains(point)) else {
+            continue;
+        };
+        if document.is_copy(layer.id) {
+            top_copy = Some(layer.id);
+        } else {
+            let area = rect.width() * rect.height();
+            if smallest_detected.is_none_or(|(_, smallest)| area <= smallest) {
+                smallest_detected = Some((layer.id, area));
+            }
+        }
+    }
+    top_copy.or_else(|| smallest_detected.map(|(id, _)| id))
 }
 
 pub(super) fn visible_rect(document: &Document, layer: &Layer) -> Option<Rect> {

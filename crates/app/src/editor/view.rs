@@ -59,6 +59,16 @@ impl Viewport {
         self.view = None;
     }
 
+    pub fn image_at(&self, pointer: Pos2) -> Option<Point> {
+        if !self.canvas_rect.contains(pointer) {
+            return None;
+        }
+        let pixel = self.view?.to_image(pointer);
+        ((0.0..=self.image.width).contains(&pixel.x)
+            && (0.0..=self.image.height).contains(&pixel.y))
+        .then_some(pixel)
+    }
+
     pub fn view(&self) -> View {
         self.view.expect("the canvas is already laid out")
     }

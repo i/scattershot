@@ -14,8 +14,8 @@ pub(super) enum Detection {
 }
 
 pub(super) struct DetectedLayers {
-    layers: Vec<Layer>,
-    notice: Option<String>,
+    pub(super) layers: Vec<Layer>,
+    pub(super) notice: Option<String>,
 }
 
 impl Detection {
@@ -24,6 +24,7 @@ impl Detection {
         ctx: &Context,
         screenshot: &Arc<Screenshot>,
         document: &mut Document,
+        layer_hint: Option<&str>,
     ) -> Option<String> {
         match self {
             Self::NotStarted => Some(self.start(ctx, screenshot)),
@@ -34,8 +35,9 @@ impl Detection {
                     *self = Self::Complete {
                         notice: result.notice,
                     };
-                    Some(format!(
-                        "Found {count} layers. Press L to edit the screenshot."
+                    Some(self.notice().or(layer_hint).map_or_else(
+                        || format!("Found {count} layers. Press L to edit the screenshot."),
+                        str::to_owned,
                     ))
                 }
                 Err(TryRecvError::Empty) => None,

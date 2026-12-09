@@ -28,10 +28,19 @@ impl Editor {
         }
         self.tool = tool;
         if tool == Tool::Layers && matches!(self.detection, Detection::Complete { .. }) {
-            self.status = layers::HINT.into();
+            self.status = self.detection.notice().unwrap_or(layers::HINT).into();
         } else if self.status == layers::HINT {
             self.status.clear();
         }
+    }
+
+    pub(super) fn toggle_smart_guides(&mut self) {
+        self.smart_guides = !self.smart_guides;
+        self.status = if self.smart_guides {
+            "Smart guides on: layers snap to their neighbours' edges and centers.".into()
+        } else {
+            "Smart guides off.".into()
+        };
     }
 
     pub(super) fn set_color(&mut self, color: Color) {
@@ -96,8 +105,9 @@ impl Editor {
             }
             Some(Selection::Layers(ids)) => {
                 ids.retain(|&id| {
-                    let layer = self.document.layer(id).expect("the selected layer exists");
-                    layers::visible_rect(&self.document, layer).is_some()
+                    self.document
+                        .layer(id)
+                        .is_some_and(|layer| layers::visible_rect(&self.document, layer).is_some())
                 });
                 if ids.is_empty() {
                     self.selection = None;

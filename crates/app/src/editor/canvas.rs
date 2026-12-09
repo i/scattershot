@@ -5,6 +5,7 @@ use egui::{Color32, Context, Painter, Rect, Shape as EguiShape, Stroke, StrokeKi
 use scattershot_core::{Annotation, Color, NoteTarget, Point, Shape, arrow_geometry};
 
 use super::gesture::{self, ActiveGesture};
+use super::guides::GuideLines;
 use super::image_texture::FULL_UV;
 use super::sprites::PlacedSprite;
 use super::tool::Tool;
@@ -15,6 +16,8 @@ pub(super) const SELECTION_COLOR: Color32 = Color32::from_rgb(10, 132, 255);
 pub(super) const HANDLE_RADIUS: f32 = 5.0;
 
 const CANVAS_BACKGROUND: Color32 = Color32::from_gray(38);
+
+const GUIDE_COLOR: Color32 = Color32::from_rgb(255, 46, 154);
 
 impl Editor {
     pub(super) fn paint(
@@ -64,6 +67,11 @@ impl Editor {
         }
         if self.tool == Tool::Layers {
             self.paint_layer_selection(painter, view, hover);
+            if self.smart_guides
+                && let Some(ActiveGesture::Layer(drag)) = &self.gesture
+            {
+                paint_guides(painter, view, drag.guides());
+            }
         }
     }
 
@@ -102,6 +110,26 @@ impl Editor {
         if selected.len() > 1 {
             paint_selection(painter, group_bounds, std::iter::empty());
         }
+    }
+}
+
+fn paint_guides(painter: &Painter, view: View, guides: &GuideLines) {
+    let stroke = Stroke::new(1.0, GUIDE_COLOR);
+    let pixels_per_point = painter.ctx().pixels_per_point();
+    let half_stroke = stroke.width * pixels_per_point * 0.5;
+    let align = |point: f32| {
+        ((point * pixels_per_point - half_stroke).round() + half_stroke) / pixels_per_point
+    };
+    for line in guides.iter().flatten() {
+        let [mut start, mut end] = line.map(|point| view.to_screen(point));
+        if start.x == end.x {
+            start.x = align(start.x);
+            end.x = start.x;
+        } else {
+            start.y = align(start.y);
+            end.y = start.y;
+        }
+        painter.line_segment([start, end], stroke);
     }
 }
 

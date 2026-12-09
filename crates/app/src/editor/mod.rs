@@ -5,8 +5,10 @@ mod actions;
 mod canvas;
 mod detection;
 mod gesture;
+mod guides;
 mod history;
 mod image_texture;
+mod layer_clipboard;
 mod layer_drag;
 mod layer_preview;
 mod layers;
@@ -30,6 +32,7 @@ use scattershot_core::{AnnotationId, Document, LayerId, Style};
 use self::detection::Detection;
 use self::gesture::ActiveGesture;
 use self::history::History;
+use self::layer_clipboard::LayerClipboard;
 use self::layer_preview::LayerPreview;
 use self::sprites::Sprites;
 use self::text_entry::TextEntry;
@@ -55,6 +58,7 @@ pub struct Editor {
     style: Style,
     default_size: f32,
     selection: Option<Selection>,
+    layer_clipboard: LayerClipboard,
     gesture: Option<ActiveGesture>,
     text_entry: Option<TextEntry>,
     viewport: Viewport,
@@ -62,6 +66,9 @@ pub struct Editor {
     sprites: Sprites,
     clipboard: Option<SystemClipboard>,
     status: String,
+    /// Whether moving or resizing a layer snaps to its neighbours and shows
+    /// the guide lines it snapped to. G toggles it.
+    smart_guides: bool,
 }
 
 impl Editor {
@@ -75,13 +82,14 @@ impl Editor {
             document,
             history: History::default(),
             save_root,
-            tool: Tool::Note,
+            tool: Tool::Layers,
             style: Style {
                 color: toolbar::PALETTE[0].1,
                 size: default_size,
             },
             default_size,
             selection: None,
+            layer_clipboard: LayerClipboard::default(),
             gesture: None,
             text_entry: None,
             viewport,
@@ -89,13 +97,15 @@ impl Editor {
             sprites: Sprites::default(),
             clipboard: None,
             status: String::new(),
+            smart_guides: true,
         }
     }
 
     pub fn ui(&mut self, ui: &mut Ui) {
-        if let Some(status) = self
-            .detection
-            .poll(ui.ctx(), &self.screenshot, &mut self.document)
+        let layer_hint = (self.tool == Tool::Layers).then_some(layers::HINT);
+        if let Some(status) =
+            self.detection
+                .poll(ui.ctx(), &self.screenshot, &mut self.document, layer_hint)
         {
             self.status = status;
         }
@@ -108,13 +118,22 @@ impl Editor {
 
     fn status_bar(&self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            let status = if self.status == layers::NESTED_SELECTION {
-                &self.status
+            let lock_reason = (self.status != layers::NESTED_SELECTION)
+                .then(|| self.layer_lock_reason())
+                .flatten();
+            if self.status == layers::HINT {
+                ui.label(lock_reason.unwrap_or(&self.status));
             } else {
-                self.layer_lock_reason().unwrap_or(&self.status)
-            };
-            ui.label(status);
-            if let Some(notice) = self.detection.notice() {
+                ui.label(&self.status);
+                if let Some(reason) = lock_reason {
+                    ui.weak(reason);
+                }
+            }
+            if let Some(notice) = self
+                .detection
+                .notice()
+                .filter(|&notice| notice != self.status)
+            {
                 ui.weak(notice);
             }
             if let Some(zoom) = self.viewport.zoom_percent(ui.ctx().pixels_per_point()) {
