@@ -183,10 +183,13 @@ impl Editor {
     }
 
     fn click(&mut self, ctx: &Context, point: Point, double: bool) {
-        // Clicking away finishes typing without also adding a text mark.
         if self.text_entry.is_some() {
             self.finish_text_entry();
-            return;
+            // With the Text tool, clicking away only finishes typing, so it
+            // does not also start a new mark.
+            if self.tool == Tool::Text {
+                return;
+            }
         }
 
         match self.tool {

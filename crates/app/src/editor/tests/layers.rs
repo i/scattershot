@@ -704,3 +704,19 @@ fn typing_right_after_opening_a_text_layer_replaces_all_of_it() {
     let edit = harness.state().document.edit(LayerId(0)).unwrap();
     assert_eq!(edit.text.as_deref(), Some("New"));
 }
+
+#[test]
+fn one_click_on_another_layer_finishes_retyping_and_selects_it() {
+    let mut layers = sibling_layers();
+    layers[0].kind = text_layer("Original").kind;
+    let mut harness = harness(layers);
+    double_click(&mut harness, 80.0, 60.0);
+    type_text(&mut harness, "New");
+
+    click(&mut harness, 240.0, 60.0);
+
+    assert!(harness.state().text_entry.is_none());
+    let edit = harness.state().document.edit(LayerId(0)).cloned();
+    assert_eq!(edit.and_then(|edit| edit.text).as_deref(), Some("New"));
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(1)));
+}
