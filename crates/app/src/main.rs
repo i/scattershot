@@ -79,7 +79,8 @@ fn edit(image: &Path, out: Option<PathBuf>) -> ExitCode {
 fn open_editor(screenshot: Screenshot, settings: EditorSettings) -> eframe::Result {
     let title = format!("Scattershot - {}", screenshot.name);
     let options = eframe::NativeOptions {
-        viewport: capture_session::file_editor_viewport(&title, &screenshot),
+        viewport: capture_session::file_editor_viewport(&title, &screenshot)
+            .with_icon(capture_session::app_icon()),
         ..Default::default()
     };
     eframe::run_native(

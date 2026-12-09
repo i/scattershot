@@ -104,6 +104,8 @@ From the repo, run `cargo run -p scattershot -- daemon`.
 
 To regenerate the demos, run `tools/readme-assets.sh` on a Mac with Python and Pillow with WebP support.
 
+To redraw the app icon, run `python3 tools/app-icon.py` on a Mac with Pillow.
+
 To cut a release, see [docs/RELEASING.md](docs/RELEASING.md).
 
 Demo screens: shadcn/ui (MIT). Wallpaper: NASA.

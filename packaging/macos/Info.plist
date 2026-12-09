@@ -8,6 +8,8 @@
 	<string>Scattershot</string>
 	<key>CFBundleExecutable</key>
 	<string>scattershot</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>sh.scattershot</string>
 	<key>CFBundleInfoDictionaryVersion</key>

@@ -12,8 +12,9 @@ mod platform;
 mod tests;
 
 use std::io::Write;
+use std::sync::Arc;
 
-use egui::{Context, Pos2, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, vec2};
+use egui::{Context, IconData, Pos2, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, vec2};
 use scattershot_core::{Document, Point};
 
 use crate::capture::{self, Capture, CaptureError};
@@ -48,9 +49,19 @@ pub fn run(settings: EditorSettings) -> Result<(), String> {
 /// Transparent windows must not show a black rectangle before their first paint.
 pub(crate) const TRANSPARENT: [f32; 4] = [0.0; 4];
 
+/// The Dock and app-switcher icon. eframe applies the root viewport's icon to
+/// the whole app, so outside the bundle it would otherwise show egui's logo.
+/// `tools/app-icon.py` draws it along with the bundle's `.icns`.
+pub(crate) fn app_icon() -> Arc<IconData> {
+    let png = include_bytes!("../assets/icon.png");
+    Arc::new(eframe::icon_data::from_png_bytes(png).expect("the bundled icon is a PNG"))
+}
+
 pub(crate) fn options(activate_on_launch: bool) -> eframe::NativeOptions {
     let mut options = eframe::NativeOptions {
-        viewport: overlay::viewport("Scattershot").with_inner_size([64.0, 64.0]),
+        viewport: overlay::viewport("Scattershot")
+            .with_inner_size([64.0, 64.0])
+            .with_icon(app_icon()),
         ..Default::default()
     };
     platform::configure_event_loop(&mut options, activate_on_launch);

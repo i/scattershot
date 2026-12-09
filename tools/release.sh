@@ -56,7 +56,8 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
 done
 
 app="$work/Scattershot.app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp packaging/macos/AppIcon.icns "$app/Contents/Resources/"
 sed "s/@VERSION@/${version}/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 lipo -create -output "$app/Contents/MacOS/scattershot" \

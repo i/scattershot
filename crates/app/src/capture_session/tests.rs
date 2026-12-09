@@ -92,3 +92,10 @@ fn a_wide_image_on_a_narrow_screen_wraps_without_opening_a_tall_window() {
 fn the_macos_screenshot_sound_loads() {
     assert!(super::platform::CaptureSound::load().is_some());
 }
+
+#[test]
+fn the_app_icon_is_a_square_image_big_enough_for_the_dock() {
+    let icon = super::app_icon();
+    assert_eq!(icon.width, icon.height);
+    assert!(icon.width >= 512, "{}", icon.width);
+}
