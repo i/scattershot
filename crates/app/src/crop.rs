@@ -182,6 +182,11 @@ impl Crop {
     pub fn take_outcome(&mut self) -> Option<CropOutcome> {
         self.outcome.take()
     }
+
+    #[cfg(test)]
+    pub(crate) fn detected_layers(&mut self, ctx: &egui::Context) -> &[scattershot_core::Layer] {
+        self.views[0].detection.layers(ctx)
+    }
 }
 
 impl Drop for Crop {

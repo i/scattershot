@@ -689,3 +689,17 @@ fn escape_mid_drag_cancels_a_new_rectangle_without_leaving_an_undo_step() {
     assert!(shapes(&harness).is_empty());
     assert!(harness.get_by_label("Undo").accesskit_node().is_disabled());
 }
+
+#[test]
+fn a_narrow_window_truncates_the_status_hint_before_the_size_readout() {
+    let mut harness = harness();
+    harness.set_size(vec2(480.0, 600.0));
+    harness.run();
+
+    let hint = harness.get_by_label(super::layers::HINT).rect();
+    let readout = harness.get_by_label("400 x 200 px   100%").rect();
+    assert!(
+        hint.max.x <= readout.min.x,
+        "hint {hint:?} runs under readout {readout:?}"
+    );
+}

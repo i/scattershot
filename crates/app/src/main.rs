@@ -7,6 +7,8 @@ mod daemon;
 mod editor;
 mod export;
 mod ocr;
+#[cfg(test)]
+mod readme_assets;
 mod screenshot;
 
 use std::path::{Path, PathBuf};

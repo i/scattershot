@@ -32,8 +32,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{
-    Align, CentralPanel, FontId, Frame, Layout, Margin, Panel, Role, Sense, Ui, ViewportCommand,
-    WidgetInfo, vec2,
+    Align, CentralPanel, FontId, Frame, Label, Layout, Margin, Panel, RichText, Role, Sense, Ui,
+    ViewportCommand, WidgetInfo, vec2,
 };
 use scattershot_core::{AnnotationId, Color, Document, LayerId, Style};
 
@@ -175,34 +175,40 @@ impl Editor {
     fn status_bar(&self, ui: &mut Ui) {
         ui.style_mut().override_font_id = Some(FontId::proportional(11.0));
         ui.spacing_mut().interact_size.y = STATUS_HEIGHT;
-        ui.horizontal(|ui| {
-            let lock_reason = (self.status != layers::OVERLAPPING_SELECTION)
-                .then(|| self.layer_lock_reason())
-                .flatten();
-            if self.status == layers::HINT {
-                ui.weak(lock_reason.unwrap_or(&self.status));
-            } else {
-                ui.weak(&self.status);
-                if let Some(reason) = lock_reason {
-                    ui.weak(reason);
-                }
-            }
-            if let Some(notice) = self
-                .detection
-                .notice()
-                .filter(|&notice| notice != self.status)
-            {
-                ui.weak(notice);
-            }
+        // The size readout is laid out first so the messages get only the
+        // space left of it; in a narrow window they truncate rather than
+        // run under it.
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if let Some(zoom) = self.viewport.zoom_percent(ui.ctx().pixels_per_point()) {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.weak(format!(
-                        "{} x {} px   {zoom:.0}%",
-                        self.document.width(),
-                        self.document.height()
-                    ));
-                });
+                ui.weak(format!(
+                    "{} x {} px   {zoom:.0}%",
+                    self.document.width(),
+                    self.document.height()
+                ));
             }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let mut message = |text: &str| {
+                    ui.add(Label::new(RichText::new(text).weak()).truncate());
+                };
+                let lock_reason = (self.status != layers::OVERLAPPING_SELECTION)
+                    .then(|| self.layer_lock_reason())
+                    .flatten();
+                if self.status == layers::HINT {
+                    message(lock_reason.unwrap_or(&self.status));
+                } else {
+                    message(&self.status);
+                    if let Some(reason) = lock_reason {
+                        message(reason);
+                    }
+                }
+                if let Some(notice) = self
+                    .detection
+                    .notice()
+                    .filter(|&notice| notice != self.status)
+                {
+                    message(notice);
+                }
+            });
         });
     }
 
@@ -227,5 +233,16 @@ impl Editor {
             ctx.set_cursor_icon(self.tool.cursor());
         }
         self.show_text_entry(ui);
+    }
+}
+
+#[cfg(test)]
+impl Editor {
+    pub(crate) fn image_to_screen(&self, point: scattershot_core::Point) -> egui::Pos2 {
+        self.viewport.view().to_screen(point)
+    }
+
+    pub(crate) fn export_parts(&self) -> (&Screenshot, &Document) {
+        (&self.screenshot, &self.document)
     }
 }
