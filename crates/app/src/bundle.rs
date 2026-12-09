@@ -62,10 +62,26 @@ fn start_at_login() {
     if unsafe { service.status() } != SMAppServiceStatus::NotRegistered {
         return;
     }
-    if let Err(error) = unsafe { service.registerAndReturnError() } {
-        eprintln!(
-            "scattershot: cannot start at login: {}",
-            error.localizedDescription()
-        );
+    if let Err(error) = set_starts_at_login(true) {
+        eprintln!("scattershot: cannot start at login: {error}");
     }
+}
+
+/// Whether macOS starts Scattershot at login.
+#[expect(unsafe_code, reason = "ServiceManagement calls are bound as unsafe")]
+pub fn starts_at_login() -> bool {
+    // SAFETY: these calls take no arguments beyond the service itself.
+    unsafe { SMAppService::mainAppService().status() == SMAppServiceStatus::Enabled }
+}
+
+#[expect(unsafe_code, reason = "ServiceManagement calls are bound as unsafe")]
+pub fn set_starts_at_login(enabled: bool) -> Result<(), String> {
+    // SAFETY: these calls take no arguments beyond the service itself.
+    let service = unsafe { SMAppService::mainAppService() };
+    let result = if enabled {
+        unsafe { service.registerAndReturnError() }
+    } else {
+        unsafe { service.unregisterAndReturnError() }
+    };
+    result.map_err(|error| error.localizedDescription().to_string())
 }

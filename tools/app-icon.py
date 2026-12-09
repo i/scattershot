@@ -1,8 +1,9 @@
 """Draws Scattershot's app icon: a seven-blade iris on a graphite tile.
 
-Writes packaging/macos/AppIcon.icns for the app bundle and
+Writes packaging/macos/AppIcon.icns for the app bundle,
 crates/app/assets/icon.png, which the app hands to macOS when it runs
-outside the bundle. Run from anywhere: python3 tools/app-icon.py
+outside the bundle, and crates/app/assets/menu-bar.png, the template glyph
+for the menu bar. Run from anywhere: python3 tools/app-icon.py
 """
 
 import math
@@ -40,6 +41,11 @@ SINGLE = (47, 123, 255)
 SINGLE_ANGLE = -45
 
 ICONSET_SIZES = [16, 32, 128, 256, 512]
+
+# The menu bar glyph, in pixels at 2x: a 16 pt iris in a 22 pt bar.
+GLYPH_CANVAS = 44
+GLYPH_RADIUS = 16
+GLYPH_SEAM = 1.6
 
 
 def opening_corners(rotation):
@@ -162,6 +168,33 @@ def draw_master():
     return icon.resize((CANVAS, CANVAS), Image.LANCZOS)
 
 
+def draw_menu_glyph():
+    """The iris in black on transparent; macOS tints it by its alpha alone.
+
+    Seams and the opening are cut out, so the blades read at 16 pt.
+    """
+    scale = 8
+    size = GLYPH_CANVAS * scale
+    centre = size / 2
+    unit = GLYPH_RADIUS / BLADE_RADIUS * scale
+
+    def place(point):
+        return (centre + point[0] * unit, centre + point[1] * unit)
+
+    glyph = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(glyph)
+    rotation = rotation_for_single()
+    clear = (0, 0, 0, 0)
+    for outline in blades(rotation):
+        draw.polygon([place(point) for point in outline], fill=(0, 0, 0, 255))
+    seam = round(GLYPH_SEAM * scale)
+    for outline in blades(rotation):
+        # Only the straight edges between blades; the rim stays solid.
+        draw.line([place(outline[0]), place(outline[1])], fill=clear, width=seam)
+    draw.polygon([place(point) for point in opening_corners(rotation)], fill=clear)
+    return glyph.resize((GLYPH_CANVAS, GLYPH_CANVAS), Image.LANCZOS)
+
+
 def write_icns(master, destination):
     with tempfile.TemporaryDirectory() as directory:
         iconset = Path(directory) / "AppIcon.iconset"
@@ -182,7 +215,8 @@ def main():
     png.parent.mkdir(parents=True, exist_ok=True)
     master.resize((512, 512), Image.LANCZOS).save(png, optimize=True)
     write_icns(master, ROOT / "packaging/macos/AppIcon.icns")
-    print(f"wrote {png.relative_to(ROOT)} and packaging/macos/AppIcon.icns")
+    draw_menu_glyph().save(ROOT / "crates/app/assets/menu-bar.png", optimize=True)
+    print("wrote the app icon, its .icns and the menu bar glyph")
 
 
 if __name__ == "__main__":

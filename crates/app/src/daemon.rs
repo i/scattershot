@@ -3,11 +3,15 @@ mod watch;
 #[cfg(target_os = "macos")]
 mod macos_shortcuts;
 #[cfg(target_os = "macos")]
+mod menu_bar;
+#[cfg(target_os = "macos")]
 mod quit_event;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 
 use egui::{Context, Ui, ViewportCommand, ViewportId};
 use global_hotkey::hotkey::{HotKey, Modifiers};
@@ -21,6 +25,13 @@ use self::watch::{Monitor, Update};
 
 #[cfg(target_os = "macos")]
 use self::macos_shortcuts::Takeover;
+#[cfg(target_os = "macos")]
+use self::menu_bar::{Action, MenuBar};
+
+/// A menu fades out after the click that closes it; capturing sooner would
+/// freeze the fading menu into the screenshot.
+#[cfg(target_os = "macos")]
+const MENU_FADE: Duration = Duration::from_millis(250);
 
 struct Overrides {
     hotkey: Option<HotKey>,
@@ -39,6 +50,8 @@ impl Overrides {
 
 pub fn run(hotkey: Option<HotKey>, out: Option<PathBuf>) -> Result<(), String> {
     let file = ConfigFile::for_user()?;
+    #[cfg(target_os = "macos")]
+    let config_path = file.path().to_path_buf();
     let overrides = Overrides { hotkey, out };
     eframe::run_native(
         "Scattershot",
@@ -60,6 +73,14 @@ pub fn run(hotkey: Option<HotKey>, out: Option<PathBuf>) -> Result<(), String> {
             overrides.apply(&mut config);
             let shortcuts = bindings.apply(&config);
             println!("{}", startup_line(&shortcuts));
+            // The shortcuts still work without the icon, so a failure is only reported.
+            #[cfg(target_os = "macos")]
+            let menu_bar = MenuBar::new(config.capture.first().copied(), {
+                let ctx = ctx.clone();
+                move || wake(&ctx)
+            })
+            .inspect_err(|error| eprintln!("scattershot: {error}"))
+            .ok();
             let pressed = Arc::new(AtomicBool::new(false));
             GlobalHotKeyEvent::set_event_handler(Some({
                 let registered = Arc::clone(&bindings.registered);
@@ -74,11 +95,7 @@ pub fn run(hotkey: Option<HotKey>, out: Option<PathBuf>) -> Result<(), String> {
                             .any(|key| key.id() == event.id)
                     {
                         pressed.store(true, Ordering::Relaxed);
-                        ctx.send_viewport_cmd_to(
-                            ViewportId::ROOT,
-                            ViewportCommand::RequestPaintWhileHidden,
-                        );
-                        ctx.request_repaint_of(ViewportId::ROOT);
+                        wake(&ctx);
                     }
                 }
             }));
@@ -89,10 +106,20 @@ pub fn run(hotkey: Option<HotKey>, out: Option<PathBuf>) -> Result<(), String> {
                 overrides,
                 pressed,
                 session: Session::new(config.editor),
+                #[cfg(target_os = "macos")]
+                menu_bar,
+                #[cfg(target_os = "macos")]
+                config_path,
             }))
         }),
     )
     .map_err(|error| error.to_string())
+}
+
+/// Runs the daemon's next pass even while its root window is hidden.
+fn wake(ctx: &Context) {
+    ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::RequestPaintWhileHidden);
+    ctx.request_repaint_of(ViewportId::ROOT);
 }
 
 struct Bindings {
@@ -201,7 +228,47 @@ struct Daemon {
     overrides: Overrides,
     pressed: Arc<AtomicBool>,
     session: Session,
+    #[cfg(target_os = "macos")]
+    menu_bar: Option<MenuBar>,
+    #[cfg(target_os = "macos")]
+    config_path: PathBuf,
     _monitor: Monitor,
+}
+
+impl Daemon {
+    #[cfg(target_os = "macos")]
+    fn handle_menu(&self, ctx: &Context) {
+        let Some(menu_bar) = &self.menu_bar else {
+            return;
+        };
+        for action in menu_bar.actions() {
+            match action {
+                Action::Capture => {
+                    let pressed = Arc::clone(&self.pressed);
+                    let ctx = ctx.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(MENU_FADE);
+                        pressed.store(true, Ordering::Relaxed);
+                        wake(&ctx);
+                    });
+                }
+                Action::Settings => {
+                    if let Err(error) = menu_bar::open_settings(&self.config_path) {
+                        eprintln!("scattershot: {error}");
+                    }
+                }
+                Action::ToggleLogin => {
+                    if let Err(error) = menu_bar::toggle_login() {
+                        eprintln!("scattershot: cannot change the login item: {error}");
+                    }
+                    menu_bar.refresh_login();
+                }
+                Action::Quit => {
+                    ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+                }
+            }
+        }
+    }
 }
 
 impl eframe::App for Daemon {
@@ -215,6 +282,10 @@ impl eframe::App for Daemon {
                 Update::Reload(Ok(mut config)) => {
                     self.overrides.apply(&mut config);
                     let shortcuts = self.bindings.apply(&config);
+                    #[cfg(target_os = "macos")]
+                    if let Some(menu_bar) = &self.menu_bar {
+                        menu_bar.set_shortcut(config.capture.first().copied());
+                    }
                     self.session.update_settings(config.editor);
                     let display = if shortcuts.is_empty() {
                         "none registered"
@@ -230,6 +301,9 @@ impl eframe::App for Daemon {
                 }
             }
         }
+
+        #[cfg(target_os = "macos")]
+        self.handle_menu(ctx);
         if self.pressed.swap(false, Ordering::Relaxed)
             && let Err(error) = self.session.start(capture::grab)
         {

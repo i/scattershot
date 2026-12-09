@@ -15,9 +15,9 @@ brew install --cask i/tap/scattershot
 open -a Scattershot
 ```
 
-That puts **Scattershot.app** in Applications and starts it. It runs in the background (no Dock icon) and starts again at every login. You can turn that off in **System Settings → General → Login Items**.
+That puts **Scattershot.app** in Applications and starts it. It runs in the background with an iris icon in the menu bar, and starts again at every login. The icon's menu can capture, open the settings, switch **Open at Login** off, or quit.
 
-The first time it starts, macOS asks for Screen Recording permission. Turn on **Scattershot** in **System Settings → Privacy & Security → Screen Recording**, then quit it (`killall scattershot`) and open it again from Applications. You only do this once; upgrades keep the permission.
+The first time it starts, macOS asks for Screen Recording permission. Turn on **Scattershot** in **System Settings → Privacy & Security → Screen Recording**, then choose **Quit Scattershot** from its menu bar icon and open it again from Applications. You only do this once; upgrades keep the permission.
 
 To update: `brew update && brew upgrade --cask scattershot`. Without `brew update`, Homebrew may not see a new release for up to a day. It quits Scattershot and opens the new version.
 
@@ -74,7 +74,7 @@ capture = "cmd+shift+4"
 take_over_macos_shortcuts = true
 ```
 
-The app reloads on edit. Quit it (`killall scattershot`) and **⌘⇧4** goes back to macOS. Copy keeps the capture in memory unless you set `auto = true`; **⌘S** always saves. Relative save paths start in your home folder.
+The app reloads on edit. Quit it from the menu bar icon and **⌘⇧4** goes back to macOS. Copy keeps the capture in memory unless you set `auto = true`; **⌘S** always saves. Relative save paths start in your home folder.
 
 Scattershot plays the Mac screenshot sound when you keep a capture. To turn it off:
 
