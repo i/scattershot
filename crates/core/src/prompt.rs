@@ -93,7 +93,9 @@ fn describe_change(change: &ChangeSpec) -> String {
     )
     .expect("writing to a String cannot fail");
     if let Some(within) = &change.within {
-        write!(description, "in copy {}, ", within.label).expect("writing to a String cannot fail");
+        let kind = if within.copy { "copy " } else { "" };
+        write!(description, "in {kind}{}, ", within.label)
+            .expect("writing to a String cannot fail");
     }
 
     let Some(target) = change.after else {
@@ -148,8 +150,9 @@ fn describe_change(change: &ChangeSpec) -> String {
     description
 }
 
-/// The source is where the original sits, so a copy that came in a pasted
-/// card is placed absolutely, and only if it left its place in the card.
+/// The source is where the layer sat before its container went anywhere, so
+/// a layer riding in a pasted or moved card is placed absolutely, and only
+/// if it left its place in the card.
 fn describe_change_within(
     description: &mut String,
     moved: bool,
@@ -503,6 +506,57 @@ mod tests {
              C. Text \"OK\" at (120, 100) 300x48: add a copy at (440, 100) with the text \"Cancel\".\n\
              D. Text \"OK\" at (120, 100) 300x48: add a copy at (440, 160) resized to 320x48 with the text \"Cancel\".\n\
              E. Region at (120, 40) 300x48: add a copy at (440, 220) resized to 320x48.\n"
+            ),
+            "{markdown}"
+        );
+    }
+
+    #[test]
+    fn edit_prompt_describes_edits_inside_a_moved_card_relative_to_it() {
+        let rect = |left: f32, top: f32, right: f32, bottom: f32| {
+            Rect::from_corners(Point::new(left, top), Point::new(right, bottom))
+        };
+        let mut document = Document::new(800, 600);
+        document.set_layers(vec![
+            Layer {
+                id: LayerId(0),
+                source: rect(100.0, 100.0, 300.0, 200.0),
+                kind: LayerKind::Region,
+                parent: None,
+            },
+            Layer {
+                id: LayerId(1),
+                source: rect(120.0, 110.0, 200.0, 130.0),
+                kind: LayerKind::Text {
+                    text: "Revenue".into(),
+                    words: Vec::new(),
+                },
+                parent: Some(LayerId(0)),
+            },
+        ]);
+        document.set_edit(
+            LayerId(0),
+            LayerEdit {
+                target: rect(400.0, 100.0, 600.0, 200.0),
+                text: None,
+                removed: false,
+            },
+        );
+        document.set_edit(
+            LayerId(1),
+            LayerEdit {
+                target: document.placement(LayerId(1)),
+                text: Some("Churn".into()),
+                removed: false,
+            },
+        );
+
+        let markdown = prompt_markdown(&Spec::new(&document), None);
+
+        assert!(
+            markdown.ends_with(
+                "A. Region at (100, 100) 200x100: move 300px right.\n\
+             B. Text \"Revenue\" at (120, 110) 80x20: in A, change the text to \"Churn\".\n"
             ),
             "{markdown}"
         );

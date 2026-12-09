@@ -203,18 +203,10 @@ impl Editor {
 
     pub(super) fn layer_lock_reason(&self) -> Option<&'static str> {
         let doc = &self.document;
-        let id = self
-            .selected_layers()
+        self.selected_layers()
             .iter()
-            .copied()
-            .find(|&id| !doc.is_editable(id))?;
-        match doc.carrier(id) {
-            Some((carrier, _)) if carrier.source.contains_rect(doc.layer(id)?.source) => {
-                Some("This layer cannot be edited: an edited layer contains it.")
-            }
-            Some(_) => Some("This layer cannot be edited: an edited layer overlaps it."),
-            None => Some("This layer cannot be edited: an edited layer sits inside it."),
-        }
+            .any(|&id| !doc.is_editable(id))
+            .then_some("This layer cannot be edited: an edited layer crosses its edge.")
     }
 
     pub(super) fn retype_layer(&mut self) {
@@ -314,11 +306,13 @@ fn closest_corner(rect: Rect, press: Point, radius: f32) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
+/// The layer's edit, or one that leaves it where it shows now, which for a
+/// layer riding in a moved one is not its source.
 pub(super) fn current_edit(document: &Document, id: LayerId) -> LayerEdit {
-    document
-        .edit(id)
-        .cloned()
-        .unwrap_or_else(|| LayerEdit::unchanged(document.layer(id).expect("the layer exists")))
+    document.edit(id).cloned().unwrap_or_else(|| LayerEdit {
+        target: document.placement(id),
+        ..LayerEdit::unchanged(document.layer(id).expect("the layer exists"))
+    })
 }
 
 pub(super) fn hit(document: &Document, point: Point) -> Option<LayerId> {
@@ -341,29 +335,7 @@ pub(super) fn hit(document: &Document, point: Point) -> Option<LayerId> {
 }
 
 pub(super) fn visible_rect(document: &Document, layer: &Layer) -> Option<Rect> {
-    if let Some(edit) = document.edit(layer.id) {
-        return (!edit.removed).then_some(edit.target);
-    }
-    let Some((carrier, edit)) = document.carrier(layer.id) else {
-        return Some(layer.source);
-    };
-    // A layer whose pixels went partly with the carrier no longer shows
-    // as one piece anywhere, so it is gone until the carrier is undone.
-    if edit.removed || !carrier.source.contains_rect(layer.source) {
-        return None;
-    }
-    let project = |point: Point| {
-        let source = carrier.source;
-        let target = edit.target;
-        target.min().translate(
-            (point.x - source.min().x) * target.width() / source.width(),
-            (point.y - source.min().y) * target.height() / source.height(),
-        )
-    };
-    Some(Rect::from_corners(
-        project(layer.source.min()),
-        project(layer.source.max()),
-    ))
+    document.visible_place(layer.id)
 }
 
 /// Whether moving both layers would move some pixels twice: they share

@@ -31,24 +31,22 @@ pub enum Stamp<'a> {
     },
 }
 
-/// Detected source patches, then surviving contents in document change
-/// order (detected layers, then copies). Patches must not erase moved
-/// contents. A pasted card's copy is followed by patches where the copies
-/// that came in it no longer sit, before any of them is drawn.
+/// Source patches for changed detected layers that ride in nothing, then
+/// every edit in document order (detected layers, then copies): changed
+/// layers are drawn, and each drawn layer is followed by patches where the
+/// layers riding in it no longer sit, before any of those is drawn.
+/// Patches must not erase moved contents.
 pub fn after_stamps(document: &Document) -> Vec<Stamp<'_>> {
-    let changes: Vec<_> = document.changes().collect();
-    let mut stamps = Vec::with_capacity(changes.len() * 2);
-    stamps.extend(
-        changes
-            .iter()
-            .take_while(|(layer, _)| !document.is_copy(layer.id))
-            .map(|&(layer, _)| Stamp::Patch {
-                layer,
-                target: layer.source,
-            }),
-    );
-    for &(layer, edit) in &changes {
-        if !edit.removed {
+    let mut stamps: Vec<_> = document
+        .changes()
+        .filter(|(layer, _)| !document.is_copy(layer.id) && document.container(layer.id).is_none())
+        .map(|(layer, _)| Stamp::Patch {
+            layer,
+            target: layer.source,
+        })
+        .collect();
+    for (layer, edit) in document.edits() {
+        if document.is_change(layer, edit) && !edit.removed {
             let target = edit.target;
             stamps.push(match edit.text.as_deref() {
                 Some(text) => Stamp::Retyped {
@@ -59,13 +57,15 @@ pub fn after_stamps(document: &Document) -> Vec<Stamp<'_>> {
                 None => Stamp::Pixels { layer, target },
             });
         }
-        stamps.extend(document.copies().iter().filter_map(|inner| {
+        if document.visible_place(layer.id).is_none() {
+            continue;
+        }
+        stamps.extend(document.edits().filter_map(|(inner, inner_edit)| {
             if document.container(inner.id) != Some(layer.id) {
                 return None;
             }
             let rest = document.resting_place(inner.id)?;
-            let edit = document.edit(inner.id)?;
-            (edit.removed || edit.target != rest).then_some(Stamp::Patch {
+            (inner_edit.removed || inner_edit.target != rest).then_some(Stamp::Patch {
                 layer: inner,
                 target: rest,
             })

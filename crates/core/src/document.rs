@@ -156,16 +156,6 @@ impl Document {
     /// `of`; the other copies sit in it, or in each other, as their
     /// originals do, and ride along when it moves (see `set_edit`).
     pub fn paste(&mut self, of: LayerId, target: Rect) -> LayerId {
-        // A copy's contents are where its copies put them; a detected
-        // layer's are where detection found them.
-        let copying_a_copy = self.is_copy(of);
-        let position = |document: &Self, id| {
-            if copying_a_copy {
-                document.placement(id)
-            } else {
-                document.layer(id).expect("the copied layer exists").source
-            }
-        };
         let contents = self.contents(of);
         let top = self.paste_one(of, None, target);
         let mut pasted = vec![(of, top)];
@@ -176,10 +166,10 @@ impl Document {
                 .map(|&(_, copy)| copy)
                 .expect("containers are pasted before their contents");
             let at = carried(
-                position(self, inner),
+                self.placement(inner),
                 self.layer(inner).expect("the copied layer exists").source,
                 self.layer(container).expect("the container exists").source,
-                position(self, container),
+                self.placement(container),
                 self.placement(new_container),
             );
             let copy = self.paste_one(inner, Some(new_container), at);
@@ -258,17 +248,41 @@ impl Document {
         }
     }
 
-    /// The copy that copy `id` was pasted in, if it came with a container.
+    /// The layer `id` rides in: the copy it was pasted in, or, for a
+    /// detected layer, the smallest edited layer whose pixels contain it.
     pub fn container(&self, id: LayerId) -> Option<LayerId> {
         if self.is_copy(id) {
             self.layer(id).expect("the layer exists").parent
         } else {
-            None
+            self.enclosing_edit(id, None)
         }
+    }
+
+    /// The smallest edited detected layer containing detected layer `id`,
+    /// counting `also` as edited.
+    fn enclosing_edit(&self, id: LayerId, also: Option<LayerId>) -> Option<LayerId> {
+        let source = self.layer(id).expect("the layer exists").source;
+        let area = |rect: Rect| rect.width() * rect.height();
+        self.edits
+            .keys()
+            .copied()
+            .chain(also)
+            .filter(|&outer| outer != id && !self.is_copy(outer))
+            .map(|outer| (outer, self.layer(outer).expect("the layer exists").source))
+            // Of two layers with the same pixels, the earlier one holds
+            // the other, so neither ends up inside itself.
+            .filter(|&(outer, rect)| rect.contains_rect(source) && (rect != source || outer < id))
+            .min_by(|(a, a_rect), (b, b_rect)| {
+                area(*a_rect).total_cmp(&area(*b_rect)).then(b.cmp(a))
+            })
+            .map(|(outer, _)| outer)
     }
 
     /// Whether copy `inner` was pasted inside copy `outer`, at any depth.
     pub fn copy_contains(&self, outer: LayerId, inner: LayerId) -> bool {
+        if !self.is_copy(inner) {
+            return false;
+        }
         let mut current = self.container(inner);
         while let Some(container) = current {
             if container == outer {
@@ -279,17 +293,19 @@ impl Document {
         false
     }
 
-    /// Where a layer's pixels are drawn, removed or not: its edit's target,
-    /// or its source when unedited.
+    /// Where a layer's pixels are drawn, removed or not: its edit's target;
+    /// when unedited, where the layer it rides in put it, or its source.
     pub fn placement(&self, id: LayerId) -> Rect {
-        self.edits.get(&id).map_or_else(
-            || self.layer(id).expect("the layer exists").source,
-            |edit| edit.target,
-        )
+        match self.edits.get(&id) {
+            Some(edit) => edit.target,
+            None => self
+                .resting_place(id)
+                .unwrap_or_else(|| self.layer(id).expect("the layer exists").source),
+        }
     }
 
-    /// Where a copy pasted in a container sits until it is moved on its
-    /// own: where its original sits in the container's original.
+    /// Where a layer sits in the layer it rides in until it is moved on its
+    /// own: where its source sits in that layer's source.
     pub fn resting_place(&self, id: LayerId) -> Option<Rect> {
         let container = self.container(id)?;
         let source = self.layer(container).expect("the container exists").source;
@@ -302,57 +318,100 @@ impl Document {
         )
     }
 
-    /// The edits the user made, in `edits` order: copies that came inside a
-    /// pasted container and still sit in it unchanged are left out, since
-    /// the container's copy already shows them.
+    /// The edits the user made, in `edits` order: layers that ride in an
+    /// edited layer and still sit in it unchanged are left out, since that
+    /// layer already shows them.
     pub fn changes(&self) -> impl Iterator<Item = (&Layer, &LayerEdit)> {
-        self.edits().filter(|(layer, edit)| {
-            edit.removed
-                || edit.retypes(layer)
-                || self
-                    .resting_place(layer.id)
-                    .is_none_or(|rest| rest != edit.target)
-        })
+        self.edits()
+            .filter(|(layer, edit)| self.is_change(layer, edit))
+    }
+
+    /// Whether `edit` changes `layer` by itself, not only by riding along.
+    pub fn is_change(&self, layer: &Layer, edit: &LayerEdit) -> bool {
+        edit.removed
+            || edit.retypes(layer)
+            || self
+                .resting_place(layer.id)
+                .is_none_or(|rest| rest != edit.target)
+    }
+
+    /// Where a layer shows now, or `None` when it is removed, rides in a
+    /// layer that is gone, or lost part of its pixels to an edited layer
+    /// crossing its edge.
+    pub fn visible_place(&self, id: LayerId) -> Option<Rect> {
+        let layer = self.layer(id).expect("the layer exists");
+        if let Some(edit) = self.edits.get(&id)
+            && self.is_change(layer, edit)
+        {
+            return (!edit.removed).then_some(edit.target);
+        }
+        let crossed = self.changes().any(|(edited, _)| {
+            edited.id != id && self.overlaps(id, edited.id) && !self.nested(id, edited.id)
+        });
+        if crossed {
+            return None;
+        }
+        match self.container(id) {
+            Some(container) => {
+                self.visible_place(container)?;
+                self.resting_place(id)
+            }
+            None => Some(layer.source),
+        }
     }
 
     /// Records how `id` should look. An edit that changes nothing is dropped,
     /// so dragging a layer back to where it was leaves no change behind.
-    /// Moving a copy carries the copies pasted inside it.
+    /// Moving a layer carries the edited layers riding in it.
     pub fn set_edit(&mut self, id: LayerId, edit: LayerEdit) {
-        assert!(self.is_editable(id), "edits never nest: see is_editable");
+        assert!(self.is_editable(id), "edits cross: see is_editable");
         assert!(
             !(edit.removed && self.is_copy(id) && self.container(id).is_none()),
             "pasted copies are deleted with remove_copy"
         );
         let before = self.placement(id);
+        let riders = self.riders(id);
         let layer = self.layer(id).expect("the edited layer exists");
         if edit.changes(layer) {
             self.edits.insert(id, edit);
         } else {
             self.edits.remove(&id);
         }
-        if self.is_copy(id) {
-            self.carry_contents(id, before);
-        }
+        self.carry(id, riders, before);
     }
 
-    fn carry_contents(&mut self, id: LayerId, before: Rect) {
+    /// The layers riding in `id` that have edits to carry: copies pasted in
+    /// it, or edited detected layers it would be the container of once
+    /// edited.
+    fn riders(&self, id: LayerId) -> Vec<LayerId> {
+        if self.is_copy(id) {
+            return self
+                .copies
+                .iter()
+                .filter(|copy| copy.parent == Some(id))
+                .map(|copy| copy.id)
+                .collect();
+        }
+        self.edits
+            .keys()
+            .copied()
+            .filter(|&inner| {
+                !self.is_copy(inner) && self.enclosing_edit(inner, Some(id)) == Some(id)
+            })
+            .collect()
+    }
+
+    fn carry(&mut self, id: LayerId, riders: Vec<LayerId>, before: Rect) {
         let after = self.placement(id);
         if after == before {
             return;
         }
-        let source = self.layer(id).expect("the copy exists").source;
-        let inside: Vec<LayerId> = self
-            .copies
-            .iter()
-            .filter(|copy| copy.parent == Some(id))
-            .map(|copy| copy.id)
-            .collect();
-        for inner in inside {
+        let source = self.layer(id).expect("the container exists").source;
+        for inner in riders {
             let mut edit = self.edits.get(&inner).cloned().unwrap_or_else(|| {
-                LayerEdit::unchanged(self.layer(inner).expect("the copy exists"))
+                LayerEdit::unchanged(self.layer(inner).expect("the rider exists"))
             });
-            let inner_source = self.layer(inner).expect("the copy exists").source;
+            let inner_source = self.layer(inner).expect("the rider exists").source;
             edit.target = carried(edit.target, inner_source, source, before, after);
             self.set_edit(inner, edit);
         }
@@ -370,27 +429,22 @@ impl Document {
             .map(|(&id, edit)| (self.layer(id).expect("every edit belongs to a layer"), edit))
     }
 
-    /// Whether `id` may take an edit: no other edited layer may share any of
-    /// its pixels. An edit moves a whole block of pixels, so overlapping
-    /// edits would move some pixels twice. This goes by area, not by the
-    /// layer tree: detection can leave a layer inside another, or crossing
-    /// its edge, without making it a child.
+    /// Whether `id` may take an edit: no other edited layer may cross its
+    /// edge. An edit moves a whole block of pixels; a layer inside an edited
+    /// one rides along and is edited relative to it, but a crossing edit
+    /// would move some pixels twice. This goes by area, not by the layer
+    /// tree: detection can leave a layer inside another, or crossing its
+    /// edge, without making it a child.
     pub fn is_editable(&self, id: LayerId) -> bool {
         self.edits
             .keys()
-            .all(|&edited| edited == id || !self.overlaps(id, edited))
+            .all(|&edited| edited == id || !self.overlaps(id, edited) || self.nested(id, edited))
     }
 
-    /// The edit that took `id`'s pixels with it: the edited layer that
-    /// contains `id`, or one that crosses its edge and so carried off only
-    /// part of it. An edited layer inside `id` leaves the rest of `id` in
-    /// place, so it does not count. `id` must not be edited itself.
-    pub fn carrier(&self, id: LayerId) -> Option<(&Layer, &LayerEdit)> {
-        let source = self.layer(id).expect("the layer exists").source;
-        self.edits().find(|(edited, _)| {
-            self.overlaps(id, edited.id)
-                && (edited.source.contains_rect(source) || !source.contains_rect(edited.source))
-        })
+    /// Whether one layer's pixels contain the other's.
+    fn nested(&self, a: LayerId, b: LayerId) -> bool {
+        let source = |id| self.layer(id).expect("the layer exists").source;
+        source(a).contains_rect(source(b)) || source(b).contains_rect(source(a))
     }
 
     /// Whether two layers share pixels, so they cannot both take an edit.
@@ -463,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn an_edited_layer_locks_its_ancestors_and_descendants_but_not_siblings() {
+    fn layers_inside_or_around_an_edited_layer_can_still_be_edited() {
         let mut document = Document::new(100, 100);
         document.set_layers(vec![
             layer(0, None, 0.0, 90.0),
@@ -473,14 +527,13 @@ mod tests {
         ]);
         document.set_edit(LayerId(1), moved(&document, 1));
 
-        assert!(document.is_editable(LayerId(1)));
-        assert!(!document.is_editable(LayerId(0)));
-        assert!(!document.is_editable(LayerId(2)));
-        assert!(document.is_editable(LayerId(3)));
+        for id in 0..4 {
+            assert!(document.is_editable(LayerId(id)), "layer {id}");
+        }
     }
 
     #[test]
-    fn an_edited_layer_locks_every_layer_whose_pixels_it_overlaps() {
+    fn an_edited_layer_locks_only_layers_crossing_its_edge() {
         let mut document = Document::new(100, 100);
         document.set_layers(vec![
             layer(0, None, 10.0, 50.0),
@@ -490,10 +543,7 @@ mod tests {
         ]);
         document.set_edit(LayerId(0), moved(&document, 0));
 
-        assert!(
-            !document.is_editable(LayerId(1)),
-            "inside, outside the tree"
-        );
+        assert!(document.is_editable(LayerId(1)), "inside, outside the tree");
         assert!(!document.is_editable(LayerId(2)), "crossing the edge");
         assert!(document.is_editable(LayerId(3)), "only touching the corner");
         let copy = document.paste(
@@ -501,6 +551,92 @@ mod tests {
             Rect::from_corners(Point::new(0.0, 0.0), Point::new(10.0, 10.0)),
         );
         assert!(document.is_editable(copy));
+    }
+
+    #[test]
+    fn a_layer_inside_a_moved_layer_is_edited_where_it_rides_and_keeps_riding() {
+        let mut document = Document::new(200, 100);
+        document.set_layers(vec![layer(0, None, 10.0, 50.0), layer(1, None, 20.0, 30.0)]);
+        let card = |left: f32| LayerEdit {
+            target: rect(left, 10.0, left + 40.0, 50.0),
+            text: None,
+            removed: false,
+        };
+        document.set_edit(LayerId(0), card(110.0));
+        assert_eq!(
+            document.placement(LayerId(1)),
+            rect(120.0, 20.0, 130.0, 30.0)
+        );
+        assert_eq!(document.container(LayerId(1)), Some(LayerId(0)));
+        assert_eq!(document.changes().count(), 1);
+
+        let label = LayerEdit {
+            target: rect(125.0, 20.0, 135.0, 30.0),
+            text: None,
+            removed: false,
+        };
+        document.set_edit(LayerId(1), label);
+        document.set_edit(LayerId(0), card(60.0));
+
+        assert_eq!(
+            document.edit(LayerId(1)).unwrap().target,
+            rect(75.0, 20.0, 85.0, 30.0)
+        );
+        assert_eq!(document.changes().count(), 2);
+    }
+
+    #[test]
+    fn moving_a_layer_carries_a_layer_edited_inside_it_before() {
+        let mut document = Document::new(200, 100);
+        document.set_layers(vec![layer(0, None, 10.0, 50.0), layer(1, None, 20.0, 30.0)]);
+        let retyped = LayerEdit {
+            text: Some("New".into()),
+            ..LayerEdit::unchanged(document.layer(LayerId(1)).unwrap())
+        };
+        document.set_edit(LayerId(1), retyped);
+        assert!(document.is_editable(LayerId(0)));
+        document.set_edit(LayerId(0), moved(&document, 0));
+
+        assert_eq!(
+            document.edit(LayerId(1)).unwrap().target,
+            rect(21.0, 20.0, 31.0, 30.0)
+        );
+        document.set_edit(
+            LayerId(0),
+            LayerEdit::unchanged(document.layer(LayerId(0)).unwrap()),
+        );
+        assert_eq!(
+            document.edit(LayerId(1)).unwrap().target,
+            rect(20.0, 20.0, 30.0, 30.0)
+        );
+    }
+
+    #[test]
+    fn a_layer_inside_a_removed_layer_is_gone_unless_it_was_moved_out() {
+        let mut document = Document::new(200, 100);
+        document.set_layers(vec![
+            layer(0, None, 10.0, 50.0),
+            layer(1, None, 20.0, 30.0),
+            layer(2, None, 35.0, 45.0),
+        ]);
+        let moved_out = LayerEdit {
+            target: rect(120.0, 20.0, 130.0, 30.0),
+            text: None,
+            removed: false,
+        };
+        document.set_edit(LayerId(1), moved_out);
+        let removed = LayerEdit {
+            removed: true,
+            ..LayerEdit::unchanged(document.layer(LayerId(0)).unwrap())
+        };
+        document.set_edit(LayerId(0), removed);
+
+        assert_eq!(document.visible_place(LayerId(0)), None);
+        assert_eq!(
+            document.visible_place(LayerId(1)),
+            Some(rect(120.0, 20.0, 130.0, 30.0))
+        );
+        assert_eq!(document.visible_place(LayerId(2)), None);
     }
 
     #[test]

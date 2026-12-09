@@ -706,3 +706,64 @@ fn moving_or_removing_a_label_inside_a_pasted_card_clears_its_place_in_the_copy(
         "the original card is untouched"
     );
 }
+
+/// The same card and marks, with the card moved instead of copied.
+#[test]
+fn moving_or_removing_a_label_inside_a_moved_card_clears_its_place_where_the_card_went() {
+    const WIDTH: usize = 60;
+    let (grey, white) = ([200, 200, 200, 255], [255, 255, 255, 255]);
+    let (dark, red) = ([20, 20, 20, 255], [220, 30, 30, 255]);
+    let mut rgba = [grey; WIDTH * 24];
+    for (row, pixels) in rgba.as_chunks_mut::<WIDTH>().0.iter_mut().enumerate() {
+        if (2..22).contains(&row) {
+            pixels[2..22].fill(white);
+        }
+        if (5..9).contains(&row) {
+            pixels[5..9].fill(dark);
+        }
+        if (13..17).contains(&row) {
+            pixels[13..17].fill(red);
+        }
+    }
+    let region = |id, parent, source| Layer {
+        id: LayerId(id),
+        source,
+        kind: LayerKind::Region,
+        parent,
+    };
+    let mut document = Document::new(WIDTH as u32, 24);
+    document.set_layers(vec![
+        region(0, None, rect(2, 2, 20, 20)),
+        region(1, Some(LayerId(0)), rect(5, 5, 4, 4)),
+        region(2, Some(LayerId(0)), rect(13, 13, 4, 4)),
+    ]);
+    document.set_edit(
+        LayerId(0),
+        LayerEdit {
+            target: rect(32, 2, 20, 20),
+            text: None,
+            removed: false,
+        },
+    );
+    document.set_edit(
+        LayerId(1),
+        LayerEdit {
+            target: rect(40, 5, 4, 4),
+            text: None,
+            removed: false,
+        },
+    );
+    let removed = LayerEdit {
+        removed: true,
+        ..LayerEdit::unchanged(document.layer(LayerId(2)).unwrap())
+    };
+    document.set_edit(LayerId(2), removed);
+
+    let result = after(&document, rgba.as_flattened());
+
+    assert_eq!(pixel(&result, 36, 6), white, "the dark mark left its place");
+    assert_eq!(pixel(&result, 41, 6), dark, "the dark mark moved");
+    assert_eq!(pixel(&result, 44, 14), white, "the red mark was removed");
+    assert_eq!(pixel(&result, 6, 6), grey, "the card left its place");
+    assert_eq!(pixel(&result, 14, 14), grey, "the card left its place");
+}

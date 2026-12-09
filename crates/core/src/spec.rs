@@ -26,8 +26,8 @@ pub struct ChangeSpec {
     pub label: String,
     pub layer: LayerSpec,
     pub copy: bool,
-    /// For a copy that came inside a pasted container and was changed
-    /// there: the container's change, so the change reads relative to it.
+    /// For a layer changed inside a pasted or moved container: the
+    /// container's change, so the change reads relative to it.
     pub within: Option<WithinSpec>,
     /// The layer's position and size in the after image, or `None` if removed.
     pub after: Option<PixelRect>,
@@ -44,9 +44,11 @@ pub struct LayerSpec {
 
 #[derive(Debug, PartialEq)]
 pub struct WithinSpec {
-    /// The label of the pasted container's change.
+    /// The label of the container's change.
     pub label: String,
-    /// Whether the layer left the place it came in, inside the container.
+    /// Whether the container is a pasted copy, not a moved original.
+    pub copy: bool,
+    /// Whether the layer left the place it rides in, inside the container.
     pub moved: bool,
 }
 
@@ -136,6 +138,7 @@ impl Spec {
                     if let Some(label) = label_of(id) {
                         within = Some(WithinSpec {
                             label,
+                            copy: document.is_copy(id),
                             moved: document.resting_place(layer.id) != Some(edit.target),
                         });
                         break;

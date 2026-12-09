@@ -623,40 +623,52 @@ fn command_click_selects_the_smallest_layer_in_a_widened_selection() {
 }
 
 #[test]
-fn a_child_of_an_edited_layer_cannot_be_changed() {
+fn a_child_of_a_moved_layer_can_be_retyped_and_moved_where_it_now_is() {
     let child = child(LayerKind::Text {
-        text: "Locked".into(),
+        text: "Label".into(),
         words: Vec::new(),
     });
     let mut harness = harness(vec![region(), child]);
+    // Snapping is not under test here.
+    harness.key_press(Key::G);
+    harness.run();
     click(&mut harness, 50.0, 60.0);
     drag_pixels(&mut harness, (50.0, 60.0), (150.0, 60.0));
-    let before = harness.state().document.snapshot();
 
     modified_click(&mut harness, 175.0, 60.0, Modifiers::COMMAND);
     double_click(&mut harness, 175.0, 60.0);
     assert_eq!(harness.state().selected_layer(), Some(LayerId(1)));
-    assert!(harness.state().text_entry.is_none());
-    harness.get_by_label("This layer cannot be edited: an edited layer contains it.");
-
-    drag_pixels(&mut harness, (175.0, 60.0), (200.0, 80.0));
-    harness.key_press(Key::Delete);
+    type_text(&mut harness, "New");
+    harness.key_press(Key::Enter);
     harness.run();
-    assert!(harness.state().document.is_at(&before));
+    let edit = harness.state().document.edit(LayerId(1)).cloned().unwrap();
+    assert_eq!(edit.text.as_deref(), Some("New"));
+    assert_eq!(edit.target.min(), Point::new(160.0, 50.0));
+
+    drag_pixels(&mut harness, (175.0, 60.0), (175.0, 75.0));
+    let target = harness.state().document.edit(LayerId(1)).unwrap().target;
+    assert_eq!(target.min(), Point::new(160.0, 65.0));
 }
 
 #[test]
-fn a_parent_of_an_edited_layer_cannot_be_changed() {
+fn moving_a_parent_carries_a_child_edited_before() {
     let mut harness = harness(vec![region(), child(LayerKind::Region)]);
-    drag_pixels(&mut harness, (75.0, 60.0), (85.0, 60.0));
-    let before = harness.state().document.snapshot();
-
-    click(&mut harness, 85.0, 60.0);
-    double_click(&mut harness, 85.0, 60.0);
-    harness.key_press(Key::Backspace);
+    // Snapping is not under test here.
+    harness.key_press(Key::G);
     harness.run();
-    harness.get_by_label("This layer cannot be edited: an edited layer sits inside it.");
-    assert!(harness.state().document.is_at(&before));
+    drag_pixels(&mut harness, (75.0, 60.0), (85.0, 60.0));
+
+    click(&mut harness, 50.0, 40.0);
+    drag_pixels(&mut harness, (50.0, 40.0), (50.0, 140.0));
+    let document = &harness.state().document;
+    assert_eq!(
+        document.edit(LayerId(0)).unwrap().target,
+        rect(40.0, 130.0, 120.0, 190.0)
+    );
+    assert_eq!(
+        document.edit(LayerId(1)).unwrap().target,
+        rect(70.0, 150.0, 105.0, 170.0)
+    );
 }
 
 #[test]
@@ -792,7 +804,6 @@ fn layers_overlapping_a_moved_layer_do_not_stay_behind() {
 
     modified_click(&mut harness, 80.0, 160.0, Modifiers::COMMAND);
     assert_eq!(harness.state().selected_layer(), Some(LayerId(1)));
-    harness.get_by_label("This layer cannot be edited: an edited layer contains it.");
 }
 
 fn text_layer(text: &str) -> Layer {
