@@ -1,13 +1,11 @@
 use egui::{CursorIcon, pos2, vec2};
 use objc2::rc::Retained;
-use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, available};
+use objc2::{AnyThread, MainThreadMarker, available};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
-    NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSCursor, NSScreen,
-    NSScreenSaverWindowLevel, NSSound, NSUserInterfaceItemIdentification,
-    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
-    NSWindow, NSWindowAnimationBehavior, NSWindowButton, NSWindowCollectionBehavior,
-    NSWindowOrderingMode,
+    NSApplicationActivationPolicy, NSCursor, NSScreen, NSScreenSaverWindowLevel, NSSound,
+    NSUserInterfaceItemIdentification, NSWindow, NSWindowAnimationBehavior, NSWindowButton,
+    NSWindowCollectionBehavior,
 };
 use objc2_foundation::{NSString, ns_string};
 use scattershot_core::Point;
@@ -92,7 +90,7 @@ pub(super) fn prepare_editor(title: &str) {
     let Some(window) = window_with_title(title) else {
         return;
     };
-    install_vibrancy(&window);
+    blur_behind(&window);
     for kind in [
         NSWindowButton::MiniaturizeButton,
         NSWindowButton::ZoomButton,
@@ -106,40 +104,44 @@ pub(super) fn prepare_editor(title: &str) {
     }
 }
 
-#[expect(
-    unsafe_code,
-    reason = "AppKit exposes the parent view as an unretained link"
-)]
-fn install_vibrancy(window: &NSWindow) {
-    let Some(content) = window.contentView() else {
-        return;
-    };
-    // SAFETY: The live window retains the frame view, and we are on the AppKit thread.
-    let Some(parent) = (unsafe { content.superview() }) else {
-        return;
-    };
-    let identifier = ns_string!("Scattershot.Editor.Vibrancy");
-    if parent
-        .subviews()
-        .iter()
-        .any(|view| view.identifier().as_deref() == Some(identifier))
-    {
+/// How strongly the window server blurs what is behind an editor; winit's
+/// blur uses the same radius. The editor's own tint darkens the result.
+const BEHIND_BLUR_RADIUS: i64 = 80;
+
+#[expect(unsafe_code, reason = "the window server's blur has no public binding")]
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    // Private but long-standing; Terminal.app and winit's own blur use it.
+    fn CGSMainConnectionID() -> *mut std::ffi::c_void;
+    fn CGSSetWindowBackgroundBlurRadius(
+        connection: *mut std::ffi::c_void,
+        window: isize,
+        radius: i64,
+    ) -> i32;
+}
+
+/// Blurs the desktop behind an editor's transparent window, once per window.
+/// AppKit's own NSVisualEffectView would have to sit in the window's frame
+/// view, since winit owns the content view, and AppKit does not support that.
+#[expect(unsafe_code, reason = "calls the window server's private blur")]
+fn blur_behind(window: &NSWindow) {
+    let marker = ns_string!("Scattershot.Editor.Blurred");
+    if window.identifier().as_deref() == Some(marker) {
         return;
     }
+    window.setIdentifier(Some(marker));
     // SAFETY: The AppKit appearance name is an immutable framework constant.
     let appearance = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua });
     window.setAppearance(appearance.as_deref());
-    let effect = NSVisualEffectView::initWithFrame(window.mtm().alloc(), content.frame());
-    effect.setIdentifier(Some(identifier));
-    effect.setMaterial(NSVisualEffectMaterial::HUDWindow);
-    effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-    effect.setState(NSVisualEffectState::Active);
-    effect.setAutoresizingMask(
-        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
-    );
-    // Winit casts contentView back to WinitView; wgpu puts its Metal layer inside
-    // that view. A sibling underneath preserves both and can't take their clicks.
-    parent.addSubview_positioned_relativeTo(&effect, NSWindowOrderingMode::Below, Some(&content));
+    // SAFETY: The connection belongs to this process and the window number to
+    // one of its live windows; a failure leaves the window unblurred.
+    unsafe {
+        CGSSetWindowBackgroundBlurRadius(
+            CGSMainConnectionID(),
+            window.windowNumber(),
+            BEHIND_BLUR_RADIUS,
+        );
+    }
 }
 
 pub(super) fn set_regular_policy(regular: bool) -> Result<(), String> {
