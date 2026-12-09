@@ -64,7 +64,6 @@ impl<'de> Visitor<'de> for CaptureVisitor {
 #[serde(default, deny_unknown_fields)]
 struct RawEditor {
     select: Option<Spanned<String>>,
-    layers: Option<Spanned<String>>,
     text: Option<Spanned<String>>,
     arrow: Option<Spanned<String>>,
     rectangle: Option<Spanned<String>>,
@@ -145,7 +144,6 @@ impl RawEditor {
     ) -> Result<(), String> {
         let actions = [
             ("select", self.select, &mut keys.select),
-            ("layers", self.layers, &mut keys.layers),
             ("text", self.text, &mut keys.text),
             ("arrow", self.arrow, &mut keys.arrow),
             ("rectangle", self.rectangle, &mut keys.rectangle),
@@ -153,7 +151,7 @@ impl RawEditor {
             ("draw", self.draw, &mut keys.draw),
             ("guides", self.guides, &mut keys.guides),
         ];
-        let mut seen: [Option<(&str, Key, Range<usize>)>; 8] = Default::default();
+        let mut seen: [Option<(&str, Key, Range<usize>)>; 7] = Default::default();
         for (index, (action, input, key)) in actions.into_iter().enumerate() {
             let span = if let Some(input) = input {
                 let name = input.get_ref();

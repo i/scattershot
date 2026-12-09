@@ -123,12 +123,10 @@ pub(super) fn show(editor: &mut Editor, ui: &mut Ui) {
     ui.spacing_mut().item_spacing = vec2(CONTROL_SPACING, ROW_SPACING);
     ui.spacing_mut().interact_size.y = CELL_SIZE;
     ui.horizontal(|ui| {
-        for tool in [Tool::Select, Tool::Layers] {
-            show_tool(editor, ui, tool);
-        }
+        show_tool(editor, ui, Tool::Select);
         divider(ui);
         for tool in Tool::ALL {
-            if !matches!(tool, Tool::Select | Tool::Layers) {
+            if tool != Tool::Select {
                 show_tool(editor, ui, tool);
             }
         }
@@ -237,7 +235,6 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: egui::Key, selected: bool) -> Respo
         Tool::Arrow => (icon::ARROW_UP_RIGHT, None),
         Tool::Outline | Tool::Filled => (icon::SQUARE, Some(icon::CIRCLE)),
         Tool::Draw => (icon::PENCIL_SIMPLE, None),
-        Tool::Layers => (icon::STACK, None),
     };
     if let Some(second) = second {
         let font = icon_font(11.0, tool == Tool::Filled);

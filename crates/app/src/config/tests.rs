@@ -58,6 +58,11 @@ fn invalid_settings_name_the_file_line_and_problem() {
         ("[shortcuts]\ncaputre = 'x'", 2, &["caputre"][..]),
         ("[shortcuts.editor]\narrow = 'v'", 2, &["arrow", "select"]),
         (
+            "[shortcuts.editor]\nlayers = 'l'",
+            2,
+            &["unknown field", "layers"],
+        ),
+        (
             "[shortcuts.editor]\narrow = 'cmd+a'",
             2,
             &["arrow", "cmd+a"],
@@ -127,7 +132,7 @@ fn the_template_parses_to_the_defaults_with_or_without_comments() {
         .collect();
     let values = toml::from_str::<toml::Table>(&uncommented).unwrap();
     assert_eq!(values["shortcuts"].as_table().unwrap().len(), 3);
-    assert_eq!(values["shortcuts"]["editor"].as_table().unwrap().len(), 8);
+    assert_eq!(values["shortcuts"]["editor"].as_table().unwrap().len(), 7);
     assert_eq!(values["save"].as_table().unwrap().len(), 2);
     assert_eq!(file.parse(&uncommented).unwrap(), defaults);
 }

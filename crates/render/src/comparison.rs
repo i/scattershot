@@ -5,7 +5,7 @@ use crate::composite::{draw_annotations, stamp};
 use crate::layers::after;
 use crate::pixels::{Screenshot, copy_pixels};
 use crate::sprite::{label, paint};
-use crate::text;
+use crate::text::{self, TextFace};
 
 pub const CHANGE_COLOR: Color = Color::rgb(0, 125, 126);
 
@@ -94,11 +94,15 @@ fn compare(before: &Pixmap, after: &Pixmap) -> Pixmap {
 }
 
 fn panel(result: &mut Pixmap, image: &Pixmap, x: u32, y: u32, heading: &str) {
-    let mut block = text::layout(heading, 14.0);
+    let mut block = text::layout(heading, 14.0, TextFace::SemiBold);
     let padding = 8.0f32.min(image.width() as f32 / 8.0);
     let available = image.width() as f32 - padding * 2.0;
     if block.size.width > available {
-        block = text::layout(heading, 14.0 * available / block.size.width);
+        block = text::layout(
+            heading,
+            14.0 * available / block.size.width,
+            TextFace::SemiBold,
+        );
     }
     text::draw(
         &block,

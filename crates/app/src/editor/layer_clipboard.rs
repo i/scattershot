@@ -64,7 +64,7 @@ impl Editor {
         );
 
         self.finish_drag();
-        self.set_tool(Tool::Layers);
+        self.set_tool(Tool::Select);
         self.history.record(&self.document);
         let mut pasted = Vec::with_capacity(self.layer_clipboard.entries.len());
         for &(id, rect) in &self.layer_clipboard.entries {

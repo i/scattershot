@@ -114,7 +114,7 @@ impl Editor {
             history: History::default(),
             save: settings.save,
             keys: settings.keys,
-            tool: Tool::Layers,
+            tool: Tool::Select,
             shape_kind: ShapeKind::default(),
             style: Style {
                 color: Color::rgb(255, 59, 48),
@@ -138,13 +138,13 @@ impl Editor {
     }
 
     pub fn ui(&mut self, ui: &mut Ui) {
-        let layer_hint = (self.tool == Tool::Layers).then_some(layers::HINT);
+        let select_hint = (self.tool == Tool::Select).then_some(layers::HINT);
         if let Some(status) = self.detection.poll(
             ui.ctx(),
             &self.screenshot,
             &mut self.document,
-            layer_hint,
-            self.keys.layers,
+            select_hint,
+            self.keys.select,
         ) {
             self.status = status;
         }

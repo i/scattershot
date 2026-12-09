@@ -1,5 +1,6 @@
 mod guides;
 mod layers;
+mod retype;
 mod saving;
 mod selection;
 mod toolbar;
@@ -68,7 +69,7 @@ fn harness_with_settings(
 }
 
 #[test]
-fn the_editor_opens_in_layers_mode_with_the_layer_shortcuts() {
+fn the_editor_opens_in_select_with_layer_editing_available() {
     let layer = Layer {
         id: LayerId(0),
         parent: None,
@@ -83,7 +84,7 @@ fn the_editor_opens_in_layers_mode_with_the_layer_shortcuts() {
 }
 
 #[test]
-fn a_detection_notice_takes_precedence_over_the_default_layers_hint() {
+fn a_detection_notice_takes_precedence_over_the_default_select_hint() {
     let harness = harness_with_detection(Vec::new(), Some("OCR unavailable."));
     assert_eq!(harness.state().status, "OCR unavailable.");
 }

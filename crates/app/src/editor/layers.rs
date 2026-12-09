@@ -1,11 +1,12 @@
 use egui::Modifiers;
 use scattershot_core::{Document, Layer, LayerEdit, LayerId, LayerKind, Point, Rect};
 
+use super::gesture::{ActiveGesture, clamp_to_image};
 use super::layer_drag::LayerDrag;
 use super::text_entry::{EntryTarget, TextEntry};
 use super::{Editor, Selection};
 
-pub(super) const HINT: &str = "Drag to move or resize · Shift+click to add · ⌘C/V to copy/paste · Double-click text to retype · Delete to remove";
+pub(super) const HINT: &str = "Drag to move or box-select · Shift to add · ⌘C/V to copy/paste · Double-click text to edit · Delete to remove";
 
 pub(super) const OVERLAPPING_SELECTION: &str =
     "Cannot select layers that overlap: moving both would move some pixels twice.";
@@ -38,8 +39,8 @@ impl Editor {
                     if ids.is_empty() {
                         self.selection = None;
                     }
-                } else {
-                    self.add_selected_layer(id);
+                } else if !self.add_selected_layer(id) {
+                    OVERLAPPING_SELECTION.clone_into(&mut self.status);
                 }
             }
         } else {
@@ -60,30 +61,45 @@ impl Editor {
         }
     }
 
-    pub(super) fn grab_layer(
+    pub(super) fn grab_layer_or_marquee(
         &mut self,
         press: Point,
         radius: f32,
         shift: bool,
-    ) -> Option<LayerDrag> {
+    ) -> Option<ActiveGesture> {
         self.clear_layer_selection_notice();
         if let Some(id) = self.selected_layer()
             && self.document.is_editable(id)
             && let Some(rect) = self.layer_rect(id)
             && let Some(corner) = closest_corner(rect, press, radius)
         {
-            return Some(LayerDrag::resize(press, id, rect, corner));
+            let drag = LayerDrag::resize(press, id, rect, corner);
+            return Some(ActiveGesture::Layer(drag));
         }
 
-        if shift {
-            let id = hit(&self.document, press)?;
-            if !self.selected_layers().contains(&id) && !self.add_selected_layer(id) {
-                return None;
-            }
-        } else {
-            let target = self.target_at(press);
-            if !target.is_some_and(|id| self.selected_layers().contains(&id)) {
-                self.select_layer(target);
+        let target = self.target_at(press);
+        let selected = target.is_some_and(|id| self.selected_layers().contains(&id));
+        if !selected {
+            let Some(id) = target.filter(|&id| {
+                !self
+                    .document
+                    .layers()
+                    .iter()
+                    .any(|layer| layer.parent == Some(id))
+            }) else {
+                let anchor = clamp_to_image(press, self.document.size());
+                return Some(ActiveGesture::Marquee {
+                    anchor,
+                    bounds: Rect::from_corners(anchor, anchor),
+                });
+            };
+            if shift {
+                if !self.add_selected_layer(id) {
+                    OVERLAPPING_SELECTION.clone_into(&mut self.status);
+                    return None;
+                }
+            } else {
+                self.select_layer(Some(id));
             }
         }
 
@@ -97,7 +113,38 @@ impl Editor {
                 self.layer_rect(id).expect("a selected layer is visible"),
             )
         });
-        Some(LayerDrag::move_layers(press, rects))
+        Some(ActiveGesture::Layer(LayerDrag::move_layers(press, rects)))
+    }
+
+    pub(super) fn select_in_marquee(&mut self, bounds: Rect, additive: bool) {
+        if !additive {
+            if let Some(Selection::Layers(ids)) = &mut self.selection {
+                ids.clear();
+            } else {
+                self.selection = None;
+            }
+        }
+        let mut candidates: Vec<_> = self
+            .document
+            .all_layers()
+            .filter(|layer| {
+                !self.selected_layers().contains(&layer.id)
+                    && visible_rect(&self.document, layer)
+                        .is_some_and(|rect| bounds.contains_rect(rect))
+                    && self.document.is_editable(layer.id)
+            })
+            .map(|layer| (layer.id, layer.source.width() * layer.source.height()))
+            .collect();
+        // Detection may omit a parent link; prioritize the enclosing source by area.
+        candidates.sort_unstable_by(|(a, area_a), (b, area_b)| {
+            area_b.total_cmp(area_a).then_with(|| a.0.cmp(&b.0))
+        });
+        for (id, _) in candidates {
+            self.add_selected_layer(id);
+        }
+        if matches!(&self.selection, Some(Selection::Layers(ids)) if ids.is_empty()) {
+            self.selection = None;
+        }
     }
 
     pub(super) fn remove_layers(&mut self) {
@@ -183,7 +230,6 @@ impl Editor {
             .iter()
             .any(|&other| self.document.overlaps(other, id))
         {
-            OVERLAPPING_SELECTION.clone_into(&mut self.status);
             return false;
         }
         if let Some(Selection::Layers(ids)) = &mut self.selection {

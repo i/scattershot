@@ -22,12 +22,12 @@ impl Editor {
             return;
         }
         self.finish_pending();
-        if self.tool == Tool::Layers || tool == Tool::Layers {
+        if matches!(self.selection, Some(Selection::Layers(_))) {
             self.selection = None;
             self.clear_layer_selection_notice();
         }
         self.tool = tool;
-        if tool == Tool::Layers && matches!(self.detection, Detection::Complete { .. }) {
+        if tool == Tool::Select && matches!(self.detection, Detection::Complete { .. }) {
             self.status = self.detection.notice().unwrap_or(layers::HINT).into();
         } else if self.status == layers::HINT {
             self.status.clear();

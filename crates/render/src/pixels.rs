@@ -72,7 +72,7 @@ pub(crate) fn straight_color(channels: [u8; 4]) -> Color {
     Color::rgb(color.red(), color.green(), color.blue()).with_alpha(color.alpha())
 }
 
-fn premultiply([red, green, blue, alpha]: [u8; 4]) -> [u8; 4] {
+pub(crate) fn premultiply([red, green, blue, alpha]: [u8; 4]) -> [u8; 4] {
     let scale = |channel: u8| ((u16::from(channel) * u16::from(alpha) + 127) / 255) as u8;
     [scale(red), scale(green), scale(blue), alpha]
 }

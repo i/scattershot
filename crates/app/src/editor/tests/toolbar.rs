@@ -29,12 +29,12 @@ fn remapped_keys_drive_the_editor_and_appear_on_the_toolbar() {
     let mut settings = EditorSettings::for_test(std::env::temp_dir());
     settings.keys.arrow = Key::Q;
     settings.keys.guides = Key::J;
-    settings.keys.layers = Key::K;
+    settings.keys.select = Key::K;
     let mut harness = harness_with_settings(Vec::new(), None, settings);
 
     harness.key_press(Key::A);
     harness.run();
-    assert_eq!(harness.state().tool, Tool::Layers);
+    assert_eq!(harness.state().tool, Tool::Select);
     harness.key_press(Key::Q);
     harness.run();
     assert_eq!(harness.state().tool, Tool::Arrow);
@@ -65,6 +65,12 @@ fn remapped_keys_drive_the_editor_and_appear_on_the_toolbar() {
         harness.state().status,
         "Found 0 layers. Press K to edit the screenshot."
     );
+    harness.key_press(Key::V);
+    harness.run();
+    assert_eq!(harness.state().tool, Tool::Arrow);
+    harness.key_press(Key::K);
+    harness.run();
+    assert_eq!(harness.state().tool, Tool::Select);
 }
 
 #[test]
@@ -122,10 +128,15 @@ fn clicking_a_tool_in_the_body_does_not_use_the_header() {
 }
 
 #[test]
-fn toolbar_marks_layers_selected_when_the_editor_opens() {
+fn toolbar_marks_select_active_when_the_editor_opens() {
     let harness = harness();
-    let layers = harness.get_by_role_and_label(Role::Button, "Layers");
-    assert_eq!(layers.accesskit_node().toggled(), Some(Toggled::True));
+    let select = harness.get_by_role_and_label(Role::Button, "Select");
+    assert_eq!(select.accesskit_node().toggled(), Some(Toggled::True));
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Layers")
+            .is_none()
+    );
 }
 
 #[test]

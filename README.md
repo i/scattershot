@@ -33,7 +33,9 @@ Press **⌘⇧2**. The screen freezes. Drag a box around the part you want. Or p
 
 ![Two windows on a desktop. The capture overlay highlights the dashboard, narrows to Quick Create, then draws a crop box with a size readout.](docs/readme/capture.webp)
 
-Grab a button and move it. The old spot fills in. Drag a corner to resize, hit **Delete** to remove a layer, or double-click text to retype it.
+The editor opens in **Select**. Grab a button or annotation and move it. For a detected layer, the old spot fills in. Drag a selected corner to resize, hit **Delete** to remove, or double-click text to edit it.
+
+Drag a box from empty space or from inside an unselected container to select the layers fully inside the box. Hold **Shift** to add to your selection.
 
 ![The dashboard’s Quick Create button moves down the sidebar. Its old spot fills in.](docs/readme/move.webp)
 
@@ -49,13 +51,15 @@ Pink lines line things up and make the gaps match. Hold **⌘** to make the guid
 
 | Key | What it does |
 | --- | --- |
-| `L` / `V` | Grab layer / pick mark |
+| `V` | Select and move layers or marks; drag a box to select layers |
 | `T` / `A` / `D` | Text / arrow / draw |
 | `R` / `F` | Outline / fill; pick box or oval in toolbar |
 | `G` | Smart guides on or off |
 | `⌘C` / `⌘V` | Copy picked layers / paste layers |
 | `⌘↵` | Copy picture and prompt; `⌘C` with nothing picked does same |
 | `⌘S` | Save files in `~/Pictures/Scattershot/<timestamp>/` by default |
+
+If you customized `[shortcuts.editor]`, remove any old `layers = ...` entry. It is no longer accepted; use `select` for the combined tool.
 
 ## CHANGE THE SETTINGS
 

@@ -235,6 +235,7 @@ fn guides() {
     // the form's centre line nor the button's original x coordinate.
     let right_start = editor_pos(&harness, [625.0, 639.0]);
     let right_end = editor_pos(&harness, [655.0, 639.0]);
+    click(&mut harness, [625.0, 639.0]);
     animate_drag(&mut harness, None, right_start, right_end, 0);
     harness.drop_at(right_end);
     harness.run();
@@ -253,6 +254,7 @@ fn guides() {
     frames.take(&mut harness, 450);
 
     let start = [286.0, 639.0];
+    click(&mut harness, start);
     draw(&mut harness, &mut frames, start, [334.0, 553.0], 260);
     let spec = Spec::new(harness.state().export_parts().1);
     let change = spec

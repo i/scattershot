@@ -1,4 +1,4 @@
-use egui::{Context, Event, InputState, PointerButton, Response};
+use egui::{Context, Event, InputState, Modifiers, PointerButton, Response};
 use scattershot_core::{AnnotationId, Document, Point, Rect, Shape};
 
 use super::gesture::{self, ActiveGesture, ArrowEnd, Gesture, Handle};
@@ -13,7 +13,7 @@ const GRAB_RADIUS: f32 = 8.0;
 const SNAP_THRESHOLD: f32 = 6.0;
 
 /// How far outside a mark's visible parts a press still selects it, in screen points.
-const HIT_SLOP: f32 = 4.0;
+pub(super) const HIT_SLOP: f32 = 4.0;
 
 /// Screen points, independent of the screenshot resolution or canvas zoom.
 const STROKE_SAMPLE_SPACING: f32 = 1.0;
@@ -65,7 +65,12 @@ impl Editor {
             }
         }
         if stopped {
-            self.finish_drag();
+            if let Some(ActiveGesture::Marquee { bounds, .. }) = self.gesture {
+                self.gesture = None;
+                self.select_in_marquee(bounds, ctx.input(release_modifiers).shift);
+            } else {
+                self.finish_drag();
+            }
         } else if response.drag_stopped() {
             self.cancel_drag();
         }
@@ -73,15 +78,6 @@ impl Editor {
 
     fn begin_drag(&mut self, ctx: &Context, press: Point, pointer: Point) {
         self.finish_text_entry();
-        if self.tool == Tool::Layers {
-            let radius = self.viewport.view().length_to_image(GRAB_RADIUS);
-            let shift = ctx.input(|input| input.modifiers.shift);
-            if let Some(drag) = self.grab_layer(press, radius, shift) {
-                self.history.record(&self.document);
-                self.gesture = Some(ActiveGesture::Layer(drag));
-            }
-            return;
-        }
         if self.tool != Tool::Draw
             && let Some((id, handle)) = self.grabbed_handle(press)
         {
@@ -96,14 +92,23 @@ impl Editor {
         }
 
         if matches!(self.tool, Tool::Select | Tool::Text) {
-            let hit = self.hit(ctx, press);
-            self.selection = hit.map(Selection::Mark);
-            if let Some(id) = hit {
+            if let Some(id) = self.hit(ctx, press) {
+                self.clear_layer_selection_notice();
+                self.selection = Some(Selection::Mark(id));
                 self.history.record(&self.document);
                 self.gesture = Some(ActiveGesture::Mark {
                     gesture: Gesture::Move { id, last: press },
                     creating: false,
                 });
+            } else if self.tool == Tool::Select {
+                let radius = self.viewport.view().length_to_image(GRAB_RADIUS);
+                let shift = ctx.input(|input| input.modifiers.shift);
+                self.gesture = self.grab_layer_or_marquee(press, radius, shift);
+                if matches!(self.gesture, Some(ActiveGesture::Layer(_))) {
+                    self.history.record(&self.document);
+                }
+            } else {
+                self.selection = None;
             }
             return;
         }
@@ -127,9 +132,7 @@ impl Editor {
             Tool::Draw => Shape::Stroke {
                 points: vec![press],
             },
-            Tool::Select | Tool::Text | Tool::Layers => {
-                unreachable!("these tools do not draw on drag")
-            }
+            Tool::Select | Tool::Text => unreachable!("these tools do not draw on drag"),
         };
 
         self.history.record(&self.document);
@@ -144,7 +147,7 @@ impl Editor {
                 id,
                 spacing: self.viewport.view().length_to_image(STROKE_SAMPLE_SPACING),
             },
-            Tool::Select | Tool::Text | Tool::Layers => unreachable!("these tools do not draw"),
+            Tool::Select | Tool::Text => unreachable!("these tools do not draw"),
         };
         self.selection = Some(Selection::Mark(id));
         self.gesture = Some(ActiveGesture::Mark {
@@ -157,6 +160,9 @@ impl Editor {
         let Some(active) = self.gesture.take() else {
             return;
         };
+        if matches!(active, ActiveGesture::Marquee { .. }) {
+            return;
+        }
         if let ActiveGesture::Mark {
             gesture,
             creating: true,
@@ -174,11 +180,13 @@ impl Editor {
     }
 
     pub(super) fn cancel_drag(&mut self) -> bool {
-        if self.gesture.take().is_none() {
+        let Some(active) = self.gesture.take() else {
             return false;
+        };
+        if !matches!(active, ActiveGesture::Marquee { .. }) {
+            self.history.cancel(&mut self.document);
+            self.drop_stale_selection();
         }
-        self.history.cancel(&mut self.document);
-        self.drop_stale_selection();
         true
     }
 
@@ -193,36 +201,20 @@ impl Editor {
         }
 
         match self.tool {
-            Tool::Layers => {
-                // A modifier may be released later in the same input frame.
-                let modifiers = ctx.input(|input| {
-                    input
-                        .events
-                        .iter()
-                        .rev()
-                        .find_map(|event| match event {
-                            Event::PointerButton {
-                                button: PointerButton::Primary,
-                                pressed: false,
-                                modifiers,
-                                ..
-                            } => Some(*modifiers),
-                            _ => None,
-                        })
-                        .unwrap_or(input.modifiers)
-                });
-                self.click_layer(point, modifiers, double);
+            Tool::Select => {
+                if let Some(id) = self.hit(ctx, point) {
+                    self.clear_layer_selection_notice();
+                    self.selection = Some(Selection::Mark(id));
+                    if double {
+                        self.edit_text(id);
+                    }
+                } else {
+                    self.click_layer(point, ctx.input(release_modifiers), double);
+                }
             }
             Tool::Draw => {}
-            Tool::Select | Tool::Arrow | Tool::Outline | Tool::Filled => {
-                let hit = self.hit(ctx, point);
-                self.selection = hit.map(Selection::Mark);
-                if self.tool == Tool::Select
-                    && double
-                    && let Some(id) = hit
-                {
-                    self.edit_text(id);
-                }
+            Tool::Arrow | Tool::Outline | Tool::Filled => {
+                self.selection = self.hit(ctx, point).map(Selection::Mark);
             }
             Tool::Text => {
                 let hit_text = self.hit(ctx, point).filter(|id| {
@@ -263,6 +255,24 @@ impl Editor {
                 gesture::hits(annotation, sprite, point, tolerance).then_some(annotation.id)
             })
     }
+}
+
+fn release_modifiers(input: &InputState) -> Modifiers {
+    // A modifier may be released later in the same input frame.
+    input
+        .events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            Event::PointerButton {
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers,
+                ..
+            } => Some(*modifiers),
+            _ => None,
+        })
+        .unwrap_or(input.modifiers)
 }
 
 /// Returns whether a release was sampled, so subsequent hover positions are ignored.

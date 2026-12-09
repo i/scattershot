@@ -21,5 +21,5 @@ pub use layers::{Stamp, after, after_stamps, layer_pixels};
 pub use patch::background_patch;
 pub use retype::{RetypedRun, retyped_runs, retyped_text, retyped_text_placement};
 pub use sprite::{text_label, text_label_placement, text_label_size};
-pub use text::TextPlacement;
+pub use text::{TextFace, TextPlacement};
 pub use tiny_skia::Pixmap;

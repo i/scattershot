@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -5,8 +6,8 @@ use scattershot_core::{Color, Layer, LayerKind, Point, Rect, WordSpan};
 use tiny_skia::{BlendMode, FilterQuality, Pixmap, PixmapPaint, Transform};
 
 use crate::fill::{Background, color_distance};
-use crate::pixels::{Screenshot, size, straight_color};
-use crate::text::{self, TextPlacement};
+use crate::pixels::{Screenshot, premultiply, size, straight_color};
+use crate::text::{self, StrokeMeasure, TextBlock, TextFace, TextPlacement};
 
 /// The bytes `text` of a replacement line, laid out between `left` and
 /// `right`, in patch pixels.
@@ -57,20 +58,34 @@ pub fn retyped_text_placement(
     placement(image, &background, foreground, layer, target)
 }
 
-/// Lays `text` out as the new content of the text layer at `target`, drawn
-/// words at an em size of `em`. Words that match the original at the start
-/// and the end of the line keep their original pixels, so a misread or an
-/// unusual typeface survives wherever the user did not change it. Only the
-/// words between are drawn. The runs cover all of `text`, in order.
-pub fn retyped_runs(layer: &Layer, text: &str, target: Rect, em: f32) -> Vec<RetypedRun> {
-    let (target_width, _) = size(target);
-    let (source_width, _) = size(layer.source);
+/// Lays `text` out as the new content of the text layer at `target`, using
+/// the replacement font and size in `placement`. Matching words at either end
+/// keep their original pixels, so a misread or an unusual typeface survives
+/// wherever the user did not change it. The runs cover all of `text`, in order.
+pub fn retyped_runs(
+    layer: &Layer,
+    text: &str,
+    target: Rect,
+    placement: TextPlacement,
+) -> Vec<RetypedRun> {
+    layout_line(layer, text, target, placement).runs
+}
+
+fn layout_line<'a>(
+    layer: &Layer,
+    text: &'a str,
+    target: Rect,
+    placement: TextPlacement,
+) -> LineBuilder<'a> {
+    let (_, target_height) = size(target);
+    let (_, source_height) = size(layer.source);
     let mut line = LineBuilder {
         source: layer.source,
-        scale: target_width as f32 / source_width as f32,
-        em,
+        scale: target_height as f32 / source_height as f32,
+        placement,
         text,
         runs: Vec::new(),
+        drawn_block: None,
     };
     let (original, spans) = match &layer.kind {
         LayerKind::Text { text, words } => (text.as_str(), words.as_slice()),
@@ -81,7 +96,7 @@ pub fn retyped_runs(layer: &Layer, text: &str, target: Rect, em: f32) -> Vec<Ret
     } else {
         line.splice(original, spans);
     }
-    line.runs
+    line
 }
 
 fn placement(
@@ -91,64 +106,127 @@ fn placement(
     layer: &Layer,
     target: Rect,
 ) -> TextPlacement {
-    // Measured at a large size so glyph bounds rounding barely matters.
-    const REFERENCE_EM: f32 = 100.0;
     let (_, target_height) = size(target);
     let (_, source_height) = size(layer.source);
     let scale = target_height as f32 / source_height as f32;
-    let line_box = {
-        let em = text::em_for_line_height(target_height as f32);
+    let line_box = || {
+        let face = TextFace::SemiBold;
+        let em = text::em_for_line_height(target_height as f32, face);
         TextPlacement {
+            face,
             em,
-            offset: Point::new(0.0, (target_height as f32 - text::line_height(em)) / 2.0),
+            offset: Point::new(
+                0.0,
+                (target_height as f32 - text::line_height(em, face)) / 2.0,
+            ),
         }
     };
     let LayerKind::Text { text: original, .. } = &layer.kind else {
-        return line_box;
+        return line_box();
     };
-    let (Some((top, bottom)), Some((reference_top, reference_bottom))) = (
-        ink_rows(image, background, foreground, layer.source),
-        text::ink_rows(original, REFERENCE_EM),
+    let Some(ink) = measure_ink(image, background, foreground, layer.source) else {
+        return line_box();
+    };
+    let original = single_line(original);
+    let match_face = |face| {
+        // At a large reference size, raster bounds rounding barely matters.
+        const REFERENCE_EM: f32 = 100.0;
+        let reference = text::layout(&original, REFERENCE_EM, face);
+        let (reference_top, reference_bottom) = reference.ink_rows()?;
+        let em = REFERENCE_EM * (ink.rows.end - ink.rows.start) as f32
+            / (reference_bottom - reference_top);
+        let offset = ink.rows.start as f32 - reference_top * em / REFERENCE_EM;
+        let weight = text::layout(&original, em, face).stroke_weight(offset)?;
+        let error = (weight - ink.weight).abs();
+        Some((
+            error,
+            TextPlacement {
+                face,
+                em: em * scale,
+                offset: Point::new(0.0, offset * scale),
+            },
+        ))
+    };
+    let (Some((regular_error, regular)), Some((semibold_error, semibold))) = (
+        match_face(TextFace::Regular),
+        match_face(TextFace::SemiBold),
     ) else {
-        return line_box;
+        return line_box();
     };
-    // The same words in the bundled font cover the same rows as the original.
-    let em = REFERENCE_EM * (bottom - top) as f32 * scale / (reference_bottom - reference_top);
-    TextPlacement {
-        em,
-        offset: Point::new(0.0, top as f32 * scale - reference_top * em / REFERENCE_EM),
+    if regular_error < semibold_error {
+        regular
+    } else {
+        semibold
     }
 }
 
-/// The first and past-the-last rows of `source` holding text-colored pixels.
-fn ink_rows(
+struct Ink {
+    rows: Range<u32>,
+    weight: f32,
+}
+
+fn measure_ink(
     image: Screenshot<'_>,
     background: &Background<'_>,
     foreground: Color,
     source: Rect,
-) -> Option<(u32, u32)> {
+) -> Option<Ink> {
     let (width, height) = size(source);
     let origin = source.min();
-    let ink = [foreground.r, foreground.g, foreground.b, foreground.a];
-    let mut rows = (0..height).filter(|&y| {
-        (0..width).any(|x| {
-            let color = image.pixel(origin.x as u32 + x, origin.y as u32 + y);
-            // Other marks in the line, like a selection outline, are not text.
-            color_distance(color, ink) < 64u32.pow(2)
-                && color_distance(color, background.pixel(x, y)) >= 48u32.pow(2)
+    let foreground = premultiply([foreground.r, foreground.g, foreground.b, foreground.a]);
+    let mut rows = height..0;
+    let mut measure = StrokeMeasure::default();
+    measure.start(width as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = image.pixel(origin.x as u32 + x, origin.y as u32 + y);
+            let background = background.pixel(x, y);
+            let alpha = ink_coverage(pixel, background, foreground);
+            if alpha >= 0.5 {
+                rows.start = rows.start.min(y);
+                rows.end = y + 1;
+            }
+            measure.add_pixel(x as usize, alpha);
+        }
+    }
+    Some(Ink {
+        rows: (!rows.is_empty()).then_some(rows)?,
+        weight: measure.weight()?,
+    })
+}
+
+fn ink_coverage(pixel: [u8; 4], background: [u8; 4], foreground: [u8; 4]) -> f32 {
+    let distance = color_distance(pixel, background) as f32;
+    if distance == 0.0 {
+        return 0.0;
+    }
+    let contrast = color_distance(foreground, background) as f32;
+    if contrast == 0.0 {
+        return 0.0;
+    }
+    let projection: f32 = (0..4)
+        .map(|channel| {
+            (f32::from(pixel[channel]) - f32::from(background[channel]))
+                * (f32::from(foreground[channel]) - f32::from(background[channel]))
         })
-    });
-    let top = rows.next()?;
-    Some((top, rows.next_back().unwrap_or(top) + 1))
+        .sum();
+    let alpha = projection / contrast;
+    // A selection outline or other unrelated mark does not blend toward the ink color.
+    if alpha >= 0.05 && distance - projection * alpha < 32.0 * 32.0 {
+        alpha.min(1.0)
+    } else {
+        0.0
+    }
 }
 
 struct LineBuilder<'a> {
     source: Rect,
-    /// Patch pixels per screenshot pixel, across the line.
+    /// Patch pixels per screenshot pixel; widening the patch must not stretch kept words.
     scale: f32,
-    em: f32,
+    placement: TextPlacement,
     text: &'a str,
     runs: Vec<RetypedRun>,
+    drawn_block: Option<TextBlock>,
 }
 
 impl LineBuilder<'_> {
@@ -169,7 +247,7 @@ impl LineBuilder<'_> {
             .take_while(|&index| old[old.len() - 1 - index] == word(new.len() - 1 - index))
             .count();
         let drawn = kept_before..new.len() - kept_after;
-        let typical = typical_gap(spans, self.em, self.scale);
+        let typical = typical_gap(spans, self.placement, self.scale);
         let gap = |index: usize| match index {
             1.. if index < spans.len() => spans[index].left - spans[index - 1].right,
             _ => typical,
@@ -245,13 +323,19 @@ impl LineBuilder<'_> {
 
     fn drawn(&mut self, text: Range<usize>) {
         let left = self.end().1;
-        let width = text::layout(&single_line(&self.text[text.clone()]), self.em)
-            .size
-            .width;
+        let block = text::layout(
+            &single_line(&self.text[text.clone()]),
+            self.placement.em,
+            self.placement.face,
+        );
+        let right = block.right_edge(left);
+        if !self.text[text.clone()].trim().is_empty() {
+            self.drawn_block = Some(block);
+        }
         self.runs.push(RetypedRun {
             text,
             left,
-            right: left + width,
+            right,
             content: RunContent::Drawn,
         });
     }
@@ -269,9 +353,9 @@ fn word_ranges(text: &str) -> Vec<Range<usize>> {
 
 /// The original spacing between words, in screenshot pixels, or a space in
 /// the bundled font when the line had one word.
-fn typical_gap(spans: &[WordSpan], em: f32, scale: f32) -> f32 {
+fn typical_gap(spans: &[WordSpan], placement: TextPlacement, scale: f32) -> f32 {
     if spans.len() < 2 {
-        return text::space_width(em) / scale;
+        return text::space_width(placement.em, placement.face) / scale;
     }
     let total: f32 = spans
         .windows(2)
@@ -281,8 +365,12 @@ fn typical_gap(spans: &[WordSpan], em: f32, scale: f32) -> f32 {
 }
 
 /// A layer holds one line; line breaks become spaces of the same length.
-fn single_line(text: &str) -> String {
-    text.replace(['\r', '\n'], " ")
+fn single_line(text: &str) -> Cow<'_, str> {
+    if text.contains(['\r', '\n']) {
+        Cow::Owned(text.replace(['\r', '\n'], " "))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 pub(crate) fn draw(image: Screenshot<'_>, layer: &Layer, text: &str, target: Rect) -> Pixmap {
@@ -293,9 +381,8 @@ pub(crate) fn draw(image: Screenshot<'_>, layer: &Layer, text: &str, target: Rec
     let mut patch = background.rasterize(width, height);
     let foreground = text_color(image, &background, source);
     let placement = placement(image, &background, foreground, layer, target);
-    let runs = retyped_runs(layer, text, target, placement.em);
-    let text = single_line(text);
-    for run in &runs {
+    let line = layout_line(layer, text, target, placement);
+    for run in &line.runs {
         match run.content {
             RunContent::Original { left, right } => {
                 let columns = (right - left) as u32;
@@ -303,36 +390,30 @@ pub(crate) fn draw(image: Screenshot<'_>, layer: &Layer, text: &str, target: Rec
                     continue;
                 }
                 let crop = image.crop(left as u32, source.min().y as u32, columns, source_height);
-                let scale_x = (run.right - run.left) / columns as f32;
-                let scale_y = height as f32 / source_height as f32;
-                let unscaled = scale_x == 1.0 && scale_y == 1.0;
+                let scale = height as f32 / source_height as f32;
                 patch.draw_pixmap(
                     0,
                     0,
                     crop.as_ref(),
                     &PixmapPaint {
                         blend_mode: BlendMode::Source,
-                        quality: if unscaled {
+                        quality: if scale == 1.0 {
                             FilterQuality::Nearest
                         } else {
                             FilterQuality::Bilinear
                         },
                         ..PixmapPaint::default()
                     },
-                    Transform::from_scale(scale_x, scale_y).post_translate(run.left, 0.0),
+                    Transform::from_scale(scale, scale).post_translate(run.left, 0.0),
                     None,
                 );
             }
-            RunContent::Drawn if !text[run.text.clone()].trim().is_empty() => {
-                text::draw(
-                    &text::layout(&text[run.text.clone()], placement.em),
-                    &mut patch,
-                    run.left,
-                    placement.offset.y,
-                    foreground,
-                );
+            RunContent::Drawn => {
+                if let Some(block) = &line.drawn_block {
+                    text::draw(block, &mut patch, run.left, placement.offset.y, foreground);
+                }
             }
-            RunContent::Drawn | RunContent::Space => {}
+            RunContent::Space => {}
         }
     }
     patch
@@ -373,4 +454,56 @@ fn text_color(image: Screenshot<'_>, background: &Background<'_>, source: Rect) 
             || straight_color(background.pixel(width / 2, height / 2)).contrasting(),
             |(_, vote)| straight_color(vote.color),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use scattershot_core::LayerId;
+    use tiny_skia::Color as SkiaColor;
+
+    use super::*;
+
+    fn raster_line(face: TextFace, text: &str, em: f32, x: f32, y: f32) -> Pixmap {
+        let mut image = Pixmap::new(190, 64).unwrap();
+        image.fill(SkiaColor::WHITE);
+        text::draw(
+            &text::layout(text, em, face),
+            &mut image,
+            x,
+            y,
+            Color::BLACK,
+        );
+        image
+    }
+
+    fn check_weight(face: TextFace) {
+        let image = raster_line(face, "request", 44.0, 6.0, 6.0);
+        let layer = Layer {
+            id: LayerId(0),
+            parent: None,
+            source: Rect::from_corners(Point::new(5.0, 6.0), Point::new(185.0, 60.0)),
+            kind: LayerKind::Text {
+                text: "request".into(),
+                words: Vec::new(),
+            },
+        };
+        let target = Rect::from_corners(Point::new(0.0, 0.0), Point::new(190.0, 64.0));
+        let image = Screenshot::new(image.width(), image.height(), image.data());
+        let background = Background::sample_ring(image, layer.source);
+        let foreground = text_color(image, &background, layer.source);
+        let placement = placement(image, &background, foreground, &layer, target);
+        let patch = draw(image, &layer, "result", target);
+        let expected = raster_line(face, "result", placement.em, 0.0, placement.offset.y);
+        assert!(patch.data() == expected.data(), "{face:?} redraw differs");
+    }
+
+    #[test]
+    fn retyping_regular_ink_draws_regular_strokes() {
+        check_weight(TextFace::Regular);
+    }
+
+    #[test]
+    fn retyping_semibold_ink_draws_semibold_strokes() {
+        check_weight(TextFace::SemiBold);
+    }
 }

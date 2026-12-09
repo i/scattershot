@@ -10,6 +10,7 @@ use scattershot_core::{Annotation, Color, Point, Shape, arrow_geometry, smooth_s
 use super::gesture::{self, ActiveGesture};
 use super::guides::{Guide, GuideLines};
 use super::image_texture::FULL_UV;
+use super::pointer::HIT_SLOP;
 use super::sprites::PlacedSprite;
 use super::tool::Tool;
 use super::view::View;
@@ -47,9 +48,19 @@ impl Editor {
             resizing,
         );
 
+        let select = self.tool == Tool::Select;
+        let mut layer_hover = if select && self.gesture.is_none() {
+            hover
+        } else {
+            None
+        };
+        let hit_slop = view.length_to_image(HIT_SLOP);
         let mut selection = None;
         for annotation in self.document.annotations() {
             let sprite = self.sprites.place(ctx, annotation);
+            if layer_hover.is_some_and(|point| gesture::hits(annotation, sprite, point, hit_slop)) {
+                layer_hover = None;
+            }
             let selected = self.selection == Some(Selection::Mark(annotation.id));
             paint_annotation(painter, &view, annotation, sprite, selected);
             if selected {
@@ -71,12 +82,21 @@ impl Editor {
                 handles.into_iter().map(|(_, point)| view.to_screen(point)),
             );
         }
-        if self.tool == Tool::Layers {
-            self.paint_layer_selection(painter, view, hover);
+        if select {
+            self.paint_layer_selection(painter, view, layer_hover);
             if self.smart_guides
                 && let Some(ActiveGesture::Layer(drag)) = &self.gesture
             {
                 paint_guides(painter, view, drag.guides());
+            }
+            if let Some(ActiveGesture::Marquee { bounds, .. }) = &self.gesture {
+                painter.rect(
+                    view.rect_to_screen(*bounds),
+                    0.0,
+                    SELECTION_COLOR.gamma_multiply(0.12),
+                    Stroke::new(1.0, SELECTION_COLOR),
+                    StrokeKind::Inside,
+                );
             }
         }
     }

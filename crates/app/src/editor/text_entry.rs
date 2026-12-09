@@ -3,18 +3,24 @@ use std::ops::Range;
 use egui::text::{CCursorRange, LayoutJob, TextFormat};
 use egui::text_edit::TextEditState;
 use egui::{
-    Area, Color32, Event, FontId, Frame, Id, Key, KeyboardShortcut, Margin, Modifiers, Order, Pos2,
-    TextBuffer, TextEdit, Ui,
+    Area, Color32, Event, FontFamily, FontId, Frame, Id, Key, KeyboardShortcut, Margin, Modifiers,
+    Order, Pos2, TextBuffer, TextEdit, Ui,
 };
-use scattershot_core::{AnnotationId, Document, LayerId, LayerKind, Point, Shape, text_origin};
+use scattershot_core::{
+    AnnotationId, Document, LayerEdit, LayerId, LayerKind, Point, Rect, Shape, text_origin,
+};
 use scattershot_render::{
-    TextPlacement, retyped_runs, retyped_text_placement, text_label_placement,
+    TextFace, TextPlacement, retyped_runs, retyped_text_placement, text_label_placement,
 };
 
 use super::canvas::SELECTION_COLOR;
 use super::theme::semibold;
 use super::{Editor, Selection, layers};
-use crate::screenshot::Screenshot;
+
+struct LayerEntry {
+    initial_target: Rect,
+    placement: TextPlacement,
+}
 
 /// Splits a line of text into consecutive byte ranges, each with the width
 /// the canvas draws it at, in screen points.
@@ -31,6 +37,7 @@ pub(super) struct TextEntry {
     target: EntryTarget,
     pub buffer: String,
     focus_requested: bool,
+    layer: Option<LayerEntry>,
 }
 
 pub(super) enum EntryState {
@@ -44,6 +51,7 @@ impl TextEntry {
             target,
             buffer,
             focus_requested: false,
+            layer: None,
         }
     }
 
@@ -204,21 +212,45 @@ impl Editor {
         let Some(entry) = &mut self.text_entry else {
             return;
         };
-        let target = entry.target;
-        let (top_left, placement) = text_placement(&self.document, &self.screenshot, target);
         let view = self.viewport.view();
-        let origin = view.to_screen(top_left.translate(placement.offset.x, placement.offset.y));
-        let font = FontId::new(view.length_to_screen(placement.em), semibold());
-        let layer_line = match target {
+        let (top_left, placement, layer_line) = match entry.target {
+            EntryTarget::Mark(id) => {
+                let (origin, placement) = mark_placement(&self.document, id);
+                (origin, placement, None)
+            }
             EntryTarget::Layer(id) => {
                 let layer = self.document.layer(id).expect("the text layer exists");
-                layers::visible_rect(&self.document, layer).map(|rect| (layer, rect))
+                let state = entry.layer.get_or_insert_with(|| {
+                    let initial_target =
+                        layers::visible_rect(&self.document, layer).expect("the layer is visible");
+                    let placement = retyped_text_placement(
+                        self.screenshot.width,
+                        self.screenshot.height,
+                        &self.screenshot.rgba,
+                        layer,
+                        initial_target,
+                    );
+                    LayerEntry {
+                        initial_target,
+                        placement,
+                    }
+                });
+                (
+                    state.initial_target.min(),
+                    state.placement,
+                    Some((layer, state.initial_target)),
+                )
             }
-            EntryTarget::Mark(_) => None,
         };
+        let origin = view.to_screen(top_left.translate(placement.offset.x, placement.offset.y));
+        let family = match placement.face {
+            TextFace::Regular => FontFamily::Proportional,
+            TextFace::SemiBold => semibold(),
+        };
+        let font = FontId::new(view.length_to_screen(placement.em), family);
         let runs = layer_line.map(|(layer, rect)| {
             move |text: &str| {
-                retyped_runs(layer, text, rect, placement.em)
+                retyped_runs(layer, text, rect, placement)
                     .into_iter()
                     .map(|run| (run.text, view.length_to_screen(run.right - run.left)))
                     .collect::<Vec<_>>()
@@ -227,7 +259,7 @@ impl Editor {
         let runs = runs.as_ref().map(|runs| runs as &LineRuns<'_>);
 
         match entry.show(ui, origin, font, runs) {
-            EntryState::Editing => apply_text(&mut self.document, target, &entry.buffer),
+            EntryState::Editing => apply_text(&mut self.document, entry),
             EntryState::Finished => {
                 self.finish_text_entry();
                 ui.ctx().request_repaint();
@@ -239,7 +271,7 @@ impl Editor {
         let Some(entry) = self.text_entry.take() else {
             return;
         };
-        apply_text(&mut self.document, entry.target, &entry.buffer);
+        apply_text(&mut self.document, &entry);
         if let EntryTarget::Mark(id) = entry.target
             && entry.buffer.trim().is_empty()
         {
@@ -250,43 +282,22 @@ impl Editor {
     }
 }
 
-/// The top-left corner of the sprite or patch that draws the target's text,
-/// and where the text sits inside it. Image pixels.
-fn text_placement(
-    document: &Document,
-    screenshot: &Screenshot,
-    target: EntryTarget,
-) -> (Point, TextPlacement) {
-    match target {
-        EntryTarget::Mark(id) => {
-            let annotation = document.get(id).expect("the mark being edited exists");
-            let Shape::Text { origin, .. } = &annotation.shape else {
-                unreachable!("only text marks take an entry");
-            };
-            (
-                text_origin(*origin),
-                text_label_placement(&annotation.style),
-            )
-        }
-        EntryTarget::Layer(id) => {
-            let layer = document.layer(id).expect("the text layer exists");
-            let target = layers::visible_rect(document, layer).expect("the text layer is visible");
-            let placement = retyped_text_placement(
-                screenshot.width,
-                screenshot.height,
-                &screenshot.rgba,
-                layer,
-                target,
-            );
-            (target.min(), placement)
-        }
-    }
+fn mark_placement(document: &Document, id: AnnotationId) -> (Point, TextPlacement) {
+    let annotation = document.get(id).expect("the mark being edited exists");
+    let Shape::Text { origin, .. } = &annotation.shape else {
+        unreachable!("only text marks take an entry");
+    };
+    (
+        text_origin(*origin),
+        text_label_placement(&annotation.style),
+    )
 }
 
 /// Puts the typed text into the document as it is typed, so the canvas shows
 /// what an export would.
-fn apply_text(document: &mut Document, target: EntryTarget, buffer: &str) {
-    match target {
+fn apply_text(document: &mut Document, entry: &TextEntry) {
+    let buffer = entry.buffer.as_str();
+    match entry.target {
         EntryTarget::Mark(id) => {
             let annotation = document.get_mut(id).expect("the mark being edited exists");
             let Shape::Text { text, .. } = &mut annotation.shape else {
@@ -297,18 +308,38 @@ fn apply_text(document: &mut Document, target: EntryTarget, buffer: &str) {
             }
         }
         EntryTarget::Layer(id) => {
-            let LayerKind::Text { text, .. } =
-                &document.layer(id).expect("the text layer exists").kind
-            else {
+            let layer = document.layer(id).expect("the text layer exists");
+            let LayerKind::Text { text, .. } = &layer.kind else {
                 unreachable!("only text layers take an entry");
             };
             let replacement = (buffer != text).then_some(buffer);
             if document.edit(id).and_then(|edit| edit.text.as_deref()) == replacement {
                 return;
             }
-            let mut edit = layers::current_edit(document, id);
-            edit.text = replacement.map(str::to_owned);
-            document.set_edit(id, edit);
+            let state = entry.layer.as_ref().expect("the text field has been shown");
+            let mut target = state.initial_target;
+            if let Some(text) = replacement {
+                let right = retyped_runs(layer, text, target, state.placement)
+                    .into_iter()
+                    .map(|run| run.right)
+                    .fold(0.0, f32::max)
+                    .ceil();
+                if right > target.width() {
+                    let corner = Point::new(
+                        (target.min().x + right).min(document.width() as f32),
+                        target.max().y,
+                    );
+                    target = Rect::from_corners(target.min(), corner);
+                }
+            }
+            document.set_edit(
+                id,
+                LayerEdit {
+                    target,
+                    text: replacement.map(str::to_owned),
+                    removed: false,
+                },
+            );
         }
     }
 }

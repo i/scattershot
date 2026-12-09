@@ -67,7 +67,6 @@ pub(crate) struct SaveSettings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct EditorKeys {
     pub(crate) select: Key,
-    pub(crate) layers: Key,
     pub(crate) text: Key,
     pub(crate) arrow: Key,
     pub(crate) rectangle: Key,
@@ -80,7 +79,6 @@ impl Default for EditorKeys {
     fn default() -> Self {
         Self {
             select: Key::V,
-            layers: Key::L,
             text: Key::T,
             arrow: Key::A,
             rectangle: Key::R,

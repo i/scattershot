@@ -561,20 +561,36 @@ fn retyping_one_word_keeps_the_original_pixels_of_the_words_around_it() {
     // The misread arrow keeps its pixels instead of being drawn as "→".
     assert!(same_columns(&result, 0, &rgba, 10, 30));
     // "App" keeps its pixels too, wherever the new middle word left it.
-    let em = retyped_text_placement(
+    let placement = retyped_text_placement(
         IMAGE_WIDTH,
         IMAGE_HEIGHT,
         rgba.as_flattened(),
         &layer,
         target,
-    )
-    .em;
-    let runs = retyped_runs(&layer, "→ Removed App", target, em);
+    );
+    let runs = retyped_runs(&layer, "→ Removed App", target, placement);
     let last = runs.last().unwrap();
     assert_eq!(last.text, "→ Removed ".len().."→ Removed App".len());
     let at = last.left as u32;
     assert!(at + 58 <= 200, "App stays inside the layer");
     assert!(same_columns(&result, at, &rgba, 152, 58));
+}
+
+#[test]
+fn kept_words_keep_their_pixels_when_the_target_grows() {
+    let (rgba, layer) = misread_line();
+    let target = rect(LINE.0, LINE.1, 270, 20);
+    let result = retyped_text(
+        IMAGE_WIDTH,
+        IMAGE_HEIGHT,
+        rgba.as_flattened(),
+        &layer,
+        "→ Removed App",
+        target,
+    );
+
+    assert!(same_columns(&result, 0, &rgba, 10, 30));
+    assert!((0..=210).any(|at| same_columns(&result, at, &rgba, 152, 58)));
 }
 
 #[test]
@@ -596,7 +612,14 @@ fn appending_a_word_keeps_every_original_word() {
 
 #[test]
 fn retyped_runs_cover_the_whole_replacement_in_order() {
-    let (_, layer) = misread_line();
+    let (rgba, layer) = misread_line();
+    let placement = retyped_text_placement(
+        IMAGE_WIDTH,
+        IMAGE_HEIGHT,
+        rgba.as_flattened(),
+        &layer,
+        layer.source,
+    );
     for text in [
         "→ Removed App",
         "Removed App",
@@ -608,7 +631,7 @@ fn retyped_runs_cover_the_whole_replacement_in_order() {
         "→ Removing App",
     ] {
         let mut end = (0, 0.0f32);
-        for run in &retyped_runs(&layer, text, layer.source, 16.0) {
+        for run in &retyped_runs(&layer, text, layer.source, placement) {
             // Kept pixels start on a whole column.
             assert_eq!(run.text.start, end.0, "{text:?}");
             assert!((run.left - end.1).abs() <= 0.5, "{text:?}");

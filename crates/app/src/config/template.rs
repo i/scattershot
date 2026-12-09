@@ -20,11 +20,8 @@ pub(super) fn template() -> String {
 # take_over_macos_shortcuts = {DEFAULT_TAKEOVER}
 
 [shortcuts.editor]
-# Pick and move annotations.
+# Pick and move annotations and detected layers, or box-select layers.
 # select = "{select}"
-
-# Pick and move detected layers.
-# layers = "{layers}"
 
 # Add a text note.
 # text = "{text}"
@@ -52,7 +49,6 @@ pub(super) fn template() -> String {
 # directory = "{DEFAULT_SAVE_DIRECTORY}"
 "#,
         select = key(keys.select),
-        layers = key(keys.layers),
         text = key(keys.text),
         arrow = key(keys.arrow),
         rectangle = key(keys.rectangle),

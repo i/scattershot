@@ -4,7 +4,7 @@
 use scattershot_core::{Color, Point, Size, Style};
 use tiny_skia::{FillRule, IntSize, Paint, PathBuilder, Pixmap, Transform};
 
-use crate::text::{self, TextPlacement};
+use crate::text::{self, TextFace, TextPlacement};
 
 /// Free text in the mark's color on a backdrop that contrasts with it, so it
 /// stays legible over any screenshot. `None` for blank text.
@@ -27,6 +27,7 @@ pub fn text_label_size(text: &str, style: &Style) -> Option<Size> {
 pub fn text_label_placement(style: &Style) -> TextPlacement {
     let px = style.text_px();
     TextPlacement {
+        face: TextFace::SemiBold,
         em: px,
         offset: label_padding(px),
     }
@@ -71,7 +72,7 @@ impl LabelLayout {
             return None;
         }
 
-        let block = text::layout(text, px);
+        let block = text::layout(text, px, TextFace::SemiBold);
         let padding = label_padding(px);
         let width = (block.size.width + padding.x * 2.0).ceil() as u32;
         let height = (block.size.height + padding.y * 2.0).ceil() as u32;

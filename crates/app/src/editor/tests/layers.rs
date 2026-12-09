@@ -4,7 +4,8 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use scattershot_core::{Layer, LayerId, LayerKind, Point, Rect};
 
-use super::{Editor, click, drag, harness_with_layers, screen, type_text};
+use super::super::tool::Tool;
+use super::{Editor, Selection, click, drag, harness_with_layers as harness, screen, type_text};
 
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
     Rect::from_corners(Point::new(left, top), Point::new(right, bottom))
@@ -26,13 +27,6 @@ fn child(kind: LayerKind) -> Layer {
         kind,
         parent: Some(LayerId(0)),
     }
-}
-
-fn harness(layers: Vec<Layer>) -> Harness<'static, Editor> {
-    let mut harness = harness_with_layers(layers);
-    harness.key_press(Key::L);
-    harness.run();
-    harness
 }
 
 fn drag_pixels(harness: &mut Harness<'_, Editor>, from: (f32, f32), to: (f32, f32)) {
@@ -108,6 +102,116 @@ fn paste_at(harness: &mut Harness<'_, Editor>, x: f32, y: f32) {
 }
 
 #[test]
+fn select_picks_a_mark_above_a_layer_and_the_layer_where_it_is_uncovered() {
+    let mut harness = harness(vec![region()]);
+    harness.key_press(Key::F);
+    harness.run();
+    drag_pixels(&mut harness, (55.0, 45.0), (95.0, 75.0));
+    let mark = harness.state().document.annotations()[0].id;
+    harness.key_press(Key::V);
+    harness.run();
+
+    click(&mut harness, 110.0, 80.0);
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(0)));
+
+    click(&mut harness, 75.0, 60.0);
+    assert!(matches!(
+        harness.state().selection,
+        Some(Selection::Mark(id)) if id == mark
+    ));
+}
+
+fn marquee_layers() -> Vec<Layer> {
+    vec![
+        Layer {
+            source: rect(20.0, 20.0, 200.0, 160.0),
+            ..region()
+        },
+        child(LayerKind::Region),
+        Layer {
+            id: LayerId(2),
+            source: rect(110.0, 50.0, 142.0, 70.0),
+            ..child(LayerKind::Region)
+        },
+        Layer {
+            id: LayerId(3),
+            source: rect(240.0, 50.0, 275.0, 70.0),
+            ..region()
+        },
+    ]
+}
+
+#[test]
+fn dragging_from_inside_an_unselected_container_marquees_its_children_without_moving_them() {
+    let mut harness = harness(marquee_layers());
+    let before = harness.state().document.snapshot();
+    drag_pixels(&mut harness, (40.0, 40.0), (160.0, 85.0));
+
+    assert_eq!(harness.state().selected_layers(), &[LayerId(1), LayerId(2)]);
+    assert!(harness.state().document.is_at(&before));
+    assert!(!harness.state().history.can_undo());
+}
+
+#[test]
+fn shift_marquee_adds_layers_to_the_current_selection() {
+    let mut harness = harness(marquee_layers());
+    click(&mut harness, 255.0, 60.0);
+    let start = screen(&harness, 40.0, 40.0);
+    let end = screen(&harness, 160.0, 85.0);
+    harness.hover_at(start);
+    pointer_button(&mut harness, start, true, Modifiers::SHIFT);
+    harness.event_modifiers(Event::PointerMoved(end), Modifiers::SHIFT);
+    harness.run();
+    pointer_button(&mut harness, end, false, Modifiers::SHIFT);
+
+    assert_eq!(
+        harness.state().selected_layers(),
+        &[LayerId(3), LayerId(1), LayerId(2)]
+    );
+}
+
+#[test]
+fn dragging_on_a_selected_container_moves_it_even_from_over_a_child() {
+    let mut harness = harness(marquee_layers());
+    click(&mut harness, 40.0, 40.0);
+    drag_pixels(&mut harness, (75.0, 60.0), (95.0, 80.0));
+
+    let edit = harness.state().document.edit(LayerId(0)).unwrap();
+    assert_eq!(edit.target, rect(40.0, 40.0, 220.0, 180.0));
+}
+
+#[test]
+fn marquee_keeps_the_outermost_layer_even_when_detection_did_not_link_its_child() {
+    let inner = region();
+    let outer = Layer {
+        id: LayerId(1),
+        source: rect(35.0, 25.0, 130.0, 95.0),
+        ..region()
+    };
+    let mut harness = harness(vec![inner, outer]);
+    drag_pixels(&mut harness, (30.0, 20.0), (140.0, 100.0));
+
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(1)));
+}
+
+#[test]
+fn empty_marquee_clears_the_selection_only_without_shift() {
+    let mut harness = harness(marquee_layers());
+    click(&mut harness, 255.0, 60.0);
+    let start = screen(&harness, 40.0, 100.0);
+    let end = screen(&harness, 100.0, 135.0);
+    harness.hover_at(start);
+    pointer_button(&mut harness, start, true, Modifiers::SHIFT);
+    harness.event_modifiers(Event::PointerMoved(end), Modifiers::SHIFT);
+    harness.run();
+    pointer_button(&mut harness, end, false, Modifiers::SHIFT);
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(3)));
+
+    drag(&mut harness, start, end);
+    assert!(harness.state().selection.is_none());
+}
+
+#[test]
 fn pasting_selected_layers_centers_the_group_and_is_one_undo_step() {
     let mut harness = harness(sibling_layers());
     select_siblings(&mut harness);
@@ -153,13 +257,13 @@ fn pasting_without_a_pointer_offsets_from_the_last_paste_until_the_image_edge() 
     click(&mut harness, 330.0, 130.0);
     assert_eq!(harness.state().selected_layer(), Some(LayerId(0)));
     command_key(&mut harness, Key::C);
-    harness.key_press(Key::V);
+    harness.key_press(Key::A);
     harness.run();
     harness.event(Event::PointerGone);
     harness.run();
 
     command_key(&mut harness, Key::V);
-    assert_eq!(harness.state().tool, super::super::tool::Tool::Layers);
+    assert_eq!(harness.state().tool, Tool::Select);
     harness.event(Event::Paste("System clipboard contents".into()));
     harness.run();
 
@@ -342,7 +446,7 @@ fn shift_click_refuses_a_layer_overlapping_a_selected_one() {
 }
 
 #[test]
-fn dragging_a_layer_moves_its_pixels() {
+fn dragging_a_leaf_layer_moves_its_pixels() {
     let mut harness = harness(vec![region()]);
     drag_pixels(&mut harness, (80.0, 60.0), (140.0, 80.0));
 
@@ -481,6 +585,7 @@ fn a_child_of_an_edited_layer_cannot_be_changed() {
         words: Vec::new(),
     });
     let mut harness = harness(vec![region(), child]);
+    click(&mut harness, 50.0, 60.0);
     drag_pixels(&mut harness, (50.0, 60.0), (150.0, 60.0));
     let before = harness.state().document.snapshot();
 

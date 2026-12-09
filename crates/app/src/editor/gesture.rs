@@ -48,6 +48,10 @@ pub(super) enum ActiveGesture {
         creating: bool,
     },
     Layer(LayerDrag),
+    Marquee {
+        anchor: Point,
+        bounds: Rect,
+    },
 }
 
 impl ActiveGesture {
@@ -61,6 +65,9 @@ impl ActiveGesture {
         match self {
             Self::Mark { gesture, .. } => gesture.update(document, pointer, modifiers),
             Self::Layer(drag) => drag.update(document, pointer, modifiers.shift, snap_threshold),
+            Self::Marquee { anchor, bounds } => {
+                *bounds = Rect::from_corners(*anchor, clamp_to_image(pointer, document.size()));
+            }
         }
     }
 }
