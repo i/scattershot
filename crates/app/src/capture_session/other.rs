@@ -17,3 +17,5 @@ pub(super) fn overlay_is_key(_title: &str) -> bool {
 pub(super) fn set_regular_policy(_regular: bool) -> Result<(), String> {
     Ok(())
 }
+
+pub(super) fn set_cursor(_icon: egui::CursorIcon) {}

@@ -1,6 +1,8 @@
 use std::time::{Duration, Instant};
 
-use egui::{CentralPanel, Context, Frame, Ui, ViewportBuilder, ViewportCommand, ViewportId};
+use egui::{
+    CentralPanel, Context, CursorIcon, Frame, Ui, ViewportBuilder, ViewportCommand, ViewportId,
+};
 
 use super::platform;
 use crate::capture::Capture;
@@ -12,6 +14,9 @@ pub(super) struct Overlay {
     activated: bool,
     needs_focus: bool,
     focus_deadline: Option<Instant>,
+    /// The cursor last set directly. AppKit applies an app's cursor only
+    /// when the mouse moves, so a still pointer would keep the arrow.
+    applied_cursor: Option<CursorIcon>,
 }
 
 struct DisplayWindow {
@@ -47,6 +52,7 @@ impl Overlay {
             activated: false,
             needs_focus: true,
             focus_deadline: None,
+            applied_cursor: None,
         }
     }
 
@@ -64,6 +70,7 @@ impl Overlay {
 
     pub(super) fn raise(&mut self) {
         self.needs_focus = true;
+        self.applied_cursor = None;
     }
 
     pub(super) fn ui(&mut self, ui: &mut Ui) -> Option<CropOutcome> {
@@ -71,17 +78,21 @@ impl Overlay {
         if !first_paint {
             self.check_focus(ui.ctx());
         }
+        let mut cursor = None;
         for (index, display) in self.displays.iter_mut().enumerate().rev() {
             let outcome =
                 ui.ctx()
                     .show_viewport_immediate(display.id, display.viewport.clone(), |ui, _| {
                         if !display.painted {
                             platform::prepare_overlay(&display.title);
-                            // Show only after the first paint can replace the live desktop.
                             ui.ctx().send_viewport_cmd(ViewportCommand::Visible(true));
                             display.painted = true;
                         }
-                        display_ui(&mut self.crop, ui, index)
+                        let outcome = display_ui(&mut self.crop, ui, index);
+                        if index == 0 {
+                            cursor = Some(ui.ctx().output(|output| output.cursor_icon));
+                        }
+                        outcome
                     });
             if outcome.is_some() {
                 return outcome;
@@ -90,6 +101,15 @@ impl Overlay {
         if first_paint {
             // Showing a secondary overlay can make it key. Focus display 0 after all are shown.
             ui.ctx().request_repaint();
+        }
+        // Only a key window's cursor sticks; before that the frontmost app resets it.
+        let focused = !self.needs_focus && self.focus_deadline.is_none() && !first_paint;
+        if let Some(cursor) = cursor
+            && focused
+            && self.applied_cursor != Some(cursor)
+        {
+            platform::set_cursor(cursor);
+            self.applied_cursor = Some(cursor);
         }
         None
     }
@@ -129,12 +149,18 @@ pub(super) fn repaint_hidden_root(ctx: &Context) {
     ctx.request_repaint();
 }
 
+/// The hidden root and every overlay are transparent: until a window has
+/// presented its first frame, macOS would otherwise show its background
+/// (white) or the clear color (near-black) over the whole display. While
+/// transparent, an unpainted overlay shows the live desktop, which looks the
+/// same as the frozen one.
 pub(super) fn viewport(title: &str) -> ViewportBuilder {
     ViewportBuilder::default()
         .with_title(title)
         .with_decorations(false)
         .with_has_shadow(false)
         .with_resizable(false)
+        .with_transparent(true)
         .with_visible(false)
         .with_active(false)
 }

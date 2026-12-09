@@ -51,6 +51,10 @@ struct Daemon {
 }
 
 impl eframe::App for Daemon {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        capture_session::TRANSPARENT
+    }
+
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         if self.pressed.swap(false, Ordering::Relaxed)
             && let Err(error) = self.session.start(capture::grab)

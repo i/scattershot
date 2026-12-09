@@ -45,6 +45,12 @@ pub fn run(out: PathBuf) -> Result<(), String> {
     result
 }
 
+/// What every window is cleared to before egui paints it. eframe's default
+/// is a translucent near-black, which shows as a black square or screen
+/// wherever a transparent window has not drawn yet. Editors cover their
+/// whole window, so they are unaffected.
+pub(crate) const TRANSPARENT: [f32; 4] = [0.0; 4];
+
 pub(crate) fn options(activate_on_launch: bool) -> eframe::NativeOptions {
     let mut options = eframe::NativeOptions {
         viewport: overlay::viewport("Scattershot").with_inner_size([64.0, 64.0]),
@@ -74,6 +80,10 @@ struct OneShot<'a> {
 }
 
 impl eframe::App for OneShot<'_> {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        TRANSPARENT
+    }
+
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         if let Some(capture) = self.initial_capture.take() {
             *self.result = self
