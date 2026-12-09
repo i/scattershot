@@ -5,7 +5,9 @@
 # Usage: tools/release.sh 0.2.0
 #
 # Needs: a clean main in sync with origin, the aarch64 and x86_64 Apple
-# targets for the pinned toolchain, `gh` logged in with access to both repos.
+# targets for the pinned toolchain, `gh` logged in with access to both repos,
+# and the signing identity below (keychain and password files are outside the
+# repo; see docs/RELEASING.md).
 set -euo pipefail
 
 version="${1:?usage: tools/release.sh <version>}"
@@ -29,6 +31,18 @@ if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
   exit 1
 fi
 
+# One certificate signs every release, so macOS keeps Screen Recording
+# permission across upgrades: an ad-hoc signature changes with every build,
+# and the permission is tied to it.
+identity="${SCATTERSHOT_SIGNING_IDENTITY:-Scattershot Code Signing}"
+signing_dir="${SCATTERSHOT_SIGNING_DIR:-$HOME/.config/scattershot/signing}"
+keychain="$HOME/Library/Keychains/scattershot-signing.keychain-db"
+security unlock-keychain -p "$(cat "$signing_dir/keychain.password")" "$keychain"
+if ! security find-identity -v -p codesigning | grep -qF "\"${identity}\""; then
+  echo "release: no valid code signing identity \"${identity}\"" >&2
+  exit 1
+fi
+
 current="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
 if [[ "$current" != "$version" ]]; then
   sed -i '' "s/^version = \"${current}\"$/version = \"${version}\"/" Cargo.toml
@@ -44,10 +58,12 @@ done
 lipo -create -output "$work/scattershot" \
   target/aarch64-apple-darwin/release/scattershot \
   target/x86_64-apple-darwin/release/scattershot
-# The linker ad-hoc signs only the arm64 slice, and Apple silicon refuses to
-# run unsigned code, so the universal binary is signed as a whole.
-codesign --force --sign - "$work/scattershot"
+codesign --force --sign "$identity" --identifier sh.scattershot "$work/scattershot"
 codesign --verify "$work/scattershot"
+if ! codesign -d -r- "$work/scattershot" 2>&1 | grep -q 'certificate leaf'; then
+  echo "release: the binary is not signed with a certificate" >&2
+  exit 1
+fi
 
 archive="scattershot-${version}-macos.tar.gz"
 tar -C "$work" -czf "$work/$archive" scattershot

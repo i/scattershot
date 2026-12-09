@@ -95,6 +95,6 @@ From the repo, run `cargo run -p scattershot -- daemon`.
 
 To regenerate the demos, run `tools/readme-assets.sh` on a Mac with Python and Pillow with WebP support.
 
-To cut a release (universal binary, GitHub release, tap formula), run `tools/release.sh <version>`.
+To cut a release, see [docs/RELEASING.md](docs/RELEASING.md).
 
 Demo screens: shadcn/ui (MIT). Wallpaper: NASA.
