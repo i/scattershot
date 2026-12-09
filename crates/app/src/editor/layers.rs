@@ -7,8 +7,8 @@ use super::{Editor, Selection};
 
 pub(super) const HINT: &str = "Drag to move or resize · Shift+click to add · ⌘C/V to copy/paste · Enter to retype · Delete to remove";
 
-pub(super) const NESTED_SELECTION: &str =
-    "Cannot select a layer together with its parent or descendant.";
+pub(super) const OVERLAPPING_SELECTION: &str =
+    "Cannot select layers that overlap: moving both would move some pixels twice.";
 
 impl Editor {
     pub(super) fn selected_layers(&self) -> &[LayerId] {
@@ -126,14 +126,13 @@ impl Editor {
             .iter()
             .copied()
             .find(|&id| !doc.is_editable(id))?;
-        let mut parent = doc.layer(id).expect("the selected layer exists").parent;
-        while let Some(id) = parent {
-            if doc.edit(id).is_some() {
-                return Some("This layer cannot be edited: an edited layer contains it.");
+        match doc.carrier(id) {
+            Some((carrier, _)) if carrier.source.contains_rect(doc.layer(id)?.source) => {
+                Some("This layer cannot be edited: an edited layer contains it.")
             }
-            parent = doc.layer(id).expect("the parent exists").parent;
+            Some(_) => Some("This layer cannot be edited: an edited layer overlaps it."),
+            None => Some("This layer cannot be edited: an edited layer sits inside it."),
         }
-        Some("This layer cannot be edited: an edited layer sits inside it.")
     }
 
     pub(super) fn retype_layer(&mut self) {
@@ -159,7 +158,7 @@ impl Editor {
     }
 
     pub(super) fn clear_layer_selection_notice(&mut self) {
-        if self.status == NESTED_SELECTION {
+        if self.status == OVERLAPPING_SELECTION {
             self.detection
                 .notice()
                 .unwrap_or(HINT)
@@ -179,10 +178,12 @@ impl Editor {
     }
 
     fn add_selected_layer(&mut self, id: LayerId) -> bool {
-        if self.selected_layers().iter().any(|&other| {
-            is_ancestor(&self.document, other, id) || is_ancestor(&self.document, id, other)
-        }) {
-            NESTED_SELECTION.clone_into(&mut self.status);
+        if self
+            .selected_layers()
+            .iter()
+            .any(|&other| self.document.overlaps(other, id))
+        {
+            OVERLAPPING_SELECTION.clone_into(&mut self.status);
             return false;
         }
         if let Some(Selection::Layers(ids)) = &mut self.selection {
@@ -220,16 +221,6 @@ impl Editor {
             self.document.layer(id).expect("the selected layer exists"),
         )
     }
-}
-
-fn is_ancestor(document: &Document, ancestor: LayerId, mut id: LayerId) -> bool {
-    while let Some(parent) = document.layer(id).expect("the layer exists").parent {
-        if parent == ancestor {
-            return true;
-        }
-        id = parent;
-    }
-    false
 }
 
 fn closest_corner(rect: Rect, press: Point, radius: f32) -> Option<usize> {
@@ -272,24 +263,24 @@ pub(super) fn visible_rect(document: &Document, layer: &Layer) -> Option<Rect> {
     if let Some(edit) = document.edit(layer.id) {
         return (!edit.removed).then_some(edit.target);
     }
-    let mut parent = layer.parent;
-    while let Some(id) = parent {
-        let ancestor = document.layer(id).expect("the parent exists");
-        if let Some(edit) = document.edit(id) {
-            // An edited ancestor carries its descendants as part of its pixels.
-            let project = |point: Point| {
-                let source = ancestor.source;
-                let target = edit.target;
-                target.min().translate(
-                    (point.x - source.min().x) * target.width() / source.width(),
-                    (point.y - source.min().y) * target.height() / source.height(),
-                )
-            };
-            return (!edit.removed).then(|| {
-                Rect::from_corners(project(layer.source.min()), project(layer.source.max()))
-            });
-        }
-        parent = ancestor.parent;
+    let Some((carrier, edit)) = document.carrier(layer.id) else {
+        return Some(layer.source);
+    };
+    // A layer whose pixels went partly with the carrier no longer shows
+    // as one piece anywhere, so it is gone until the carrier is undone.
+    if edit.removed || !carrier.source.contains_rect(layer.source) {
+        return None;
     }
-    Some(layer.source)
+    let project = |point: Point| {
+        let source = carrier.source;
+        let target = edit.target;
+        target.min().translate(
+            (point.x - source.min().x) * target.width() / source.width(),
+            (point.y - source.min().y) * target.height() / source.height(),
+        )
+    };
+    Some(Rect::from_corners(
+        project(layer.source.min()),
+        project(layer.source.max()),
+    ))
 }

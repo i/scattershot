@@ -117,6 +117,18 @@ impl Rect {
         )
     }
 
+    pub fn contains_rect(self, other: Rect) -> bool {
+        self.contains(other.min) && self.contains(other.max)
+    }
+
+    /// Whether the two share some area; touching edges share none.
+    pub fn overlaps(self, other: Rect) -> bool {
+        self.min.x < other.max.x
+            && other.min.x < self.max.x
+            && self.min.y < other.max.y
+            && other.min.y < self.max.y
+    }
+
     /// Distance from `point` to the nearest point on the outline, inside or out.
     pub fn distance_to_outline(self, point: Point) -> f32 {
         let corners = self.corners();

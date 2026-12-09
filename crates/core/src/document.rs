@@ -208,25 +208,34 @@ impl Document {
         }
     }
 
-    /// Whether `id` may take an edit: no layer it contains or sits in may
-    /// already be edited. An edit moves a whole block of pixels, so nested
-    /// edits would compose ambiguously.
+    /// Whether `id` may take an edit: no other edited layer may share any of
+    /// its pixels. An edit moves a whole block of pixels, so overlapping
+    /// edits would move some pixels twice. This goes by area, not by the
+    /// layer tree: detection can leave a layer inside another, or crossing
+    /// its edge, without making it a child.
     pub fn is_editable(&self, id: LayerId) -> bool {
-        self.edits.keys().all(|&edited| {
-            edited == id || !(self.contains(id, edited) || self.contains(edited, id))
+        self.edits
+            .keys()
+            .all(|&edited| edited == id || !self.overlaps(id, edited))
+    }
+
+    /// The edit that took `id`'s pixels with it: the edited layer that
+    /// contains `id`, or one that crosses its edge and so carried off only
+    /// part of it. An edited layer inside `id` leaves the rest of `id` in
+    /// place, so it does not count. `id` must not be edited itself.
+    pub fn carrier(&self, id: LayerId) -> Option<(&Layer, &LayerEdit)> {
+        let source = self.layer(id).expect("the layer exists").source;
+        self.edits().find(|(edited, _)| {
+            self.overlaps(id, edited.id)
+                && (edited.source.contains_rect(source) || !source.contains_rect(edited.source))
         })
     }
 
-    /// Whether `inner` is a descendant of `outer`.
-    fn contains(&self, outer: LayerId, inner: LayerId) -> bool {
-        let mut current = self.layer(inner).expect("the layer exists").parent;
-        while let Some(parent) = current {
-            if parent == outer {
-                return true;
-            }
-            current = self.layers[parent.0 as usize].parent;
-        }
-        false
+    /// Whether two layers share pixels, so they cannot both take an edit.
+    /// Copies read their pixels without taking them, so they overlap nothing.
+    pub fn overlaps(&self, a: LayerId, b: LayerId) -> bool {
+        let source = |id| self.layer(id).expect("the layer exists").source;
+        !self.is_copy(a) && !self.is_copy(b) && source(a).overlaps(source(b))
     }
 }
 
@@ -291,6 +300,30 @@ mod tests {
         assert!(!document.is_editable(LayerId(0)));
         assert!(!document.is_editable(LayerId(2)));
         assert!(document.is_editable(LayerId(3)));
+    }
+
+    #[test]
+    fn an_edited_layer_locks_every_layer_whose_pixels_it_overlaps() {
+        let mut document = Document::new(100, 100);
+        document.set_layers(vec![
+            layer(0, None, 10.0, 50.0),
+            layer(1, None, 20.0, 30.0),
+            layer(2, None, 40.0, 70.0),
+            layer(3, None, 50.0, 80.0),
+        ]);
+        document.set_edit(LayerId(0), moved(&document, 0));
+
+        assert!(
+            !document.is_editable(LayerId(1)),
+            "inside, outside the tree"
+        );
+        assert!(!document.is_editable(LayerId(2)), "crossing the edge");
+        assert!(document.is_editable(LayerId(3)), "only touching the corner");
+        let copy = document.paste(
+            LayerId(1),
+            Rect::from_corners(Point::new(0.0, 0.0), Point::new(10.0, 10.0)),
+        );
+        assert!(document.is_editable(copy));
     }
 
     #[test]

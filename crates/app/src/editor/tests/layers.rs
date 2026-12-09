@@ -178,6 +178,9 @@ fn pasting_without_a_pointer_offsets_from_the_last_paste_until_the_image_edge() 
 #[test]
 fn dragging_a_pasted_copy_moves_it_without_editing_the_original() {
     let mut harness = harness(vec![region()]);
+    // Snapping is not under test here.
+    harness.key_press(Key::G);
+    harness.run();
     let copy = harness
         .state_mut()
         .document
@@ -326,12 +329,14 @@ fn delete_removes_both_selected_layers_as_one_undo_step() {
 }
 
 #[test]
-fn shift_click_refuses_a_child_of_a_selected_layer() {
+fn shift_click_refuses_a_layer_overlapping_a_selected_one() {
     let mut harness = harness(vec![region(), child(LayerKind::Region)]);
     click(&mut harness, 50.0, 60.0);
     modified_click(&mut harness, 80.0, 60.0, Modifiers::SHIFT);
     assert_eq!(harness.state().selected_layer(), Some(LayerId(0)));
-    harness.get_by_label("Cannot select a layer together with its parent or descendant.");
+    harness.get_by_label(
+        "Cannot select layers that overlap: moving both would move some pixels twice.",
+    );
 }
 
 #[test]
@@ -598,4 +603,46 @@ fn dragging_an_edited_layer_through_its_source_keeps_following_the_pointer() {
         harness.state().document.edit(LayerId(0)).unwrap().target,
         rect(100.0, 30.0, 180.0, 90.0)
     );
+}
+
+/// Detection can leave a layer inside a card without making it the card's
+/// child, or let one cross the card's edge. Moving the card carries their
+/// pixels either way, so nothing may stay grabbable where they were.
+#[test]
+fn layers_overlapping_a_moved_layer_do_not_stay_behind() {
+    let card = region();
+    let inside = Layer {
+        id: LayerId(1),
+        source: rect(60.0, 50.0, 95.0, 70.0),
+        kind: LayerKind::Region,
+        parent: None,
+    };
+    let crossing = Layer {
+        id: LayerId(2),
+        source: rect(100.0, 40.0, 160.0, 80.0),
+        kind: LayerKind::Region,
+        parent: None,
+    };
+    let mut harness = harness(vec![card, inside, crossing]);
+    // Snapping is not under test here.
+    harness.key_press(Key::G);
+    harness.run();
+    drag_pixels(&mut harness, (50.0, 85.0), (50.0, 185.0));
+    assert_eq!(
+        harness.state().document.edit(LayerId(0)).unwrap().target,
+        rect(40.0, 130.0, 120.0, 190.0)
+    );
+    let before = harness.state().document.snapshot();
+
+    for (x, y) in [(80.0, 60.0), (140.0, 60.0)] {
+        drag_pixels(&mut harness, (x, y), (x + 30.0, y + 20.0));
+        assert!(
+            harness.state().document.is_at(&before),
+            "dragged at ({x}, {y})"
+        );
+    }
+
+    modified_click(&mut harness, 80.0, 160.0, Modifiers::COMMAND);
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(1)));
+    harness.get_by_label("This layer cannot be edited: an edited layer contains it.");
 }
