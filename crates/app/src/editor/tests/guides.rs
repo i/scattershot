@@ -156,3 +156,186 @@ fn snapping_cannot_move_a_layer_outside_the_image() {
 
     assert_eq!(target(&harness), rect(360.0, 93.0, 400.0, 123.0));
 }
+
+fn begin_move(harness: &mut Harness<'_, Editor>, x: f32, y: f32) {
+    let start = screen(harness, x, y);
+    harness.hover_at(start);
+    harness.drag_at(start);
+    harness.run();
+}
+
+fn move_to(harness: &mut Harness<'_, Editor>, x: f32, y: f32) -> Pos2 {
+    let end = screen(harness, x, y);
+    harness.hover_at(end);
+    harness.run();
+    end
+}
+
+fn vertical_guide(harness: &Harness<'_, Editor>) -> Option<f32> {
+    harness.output().shapes.iter().find_map(|clipped| {
+        if let egui::Shape::LineSegment { points, stroke } = &clipped.shape
+            && stroke.color == egui::Color32::from_rgb(255, 46, 154)
+            && points[0].x == points[1].x
+        {
+            return Some(
+                harness
+                    .state()
+                    .viewport
+                    .view()
+                    .to_image(points[0])
+                    .x
+                    .round(),
+            );
+        }
+        None
+    })
+}
+
+#[test]
+fn dragging_outside_a_parent_keeps_its_sibling_guides() {
+    let mut harness = siblings();
+    begin_move(&mut harness, 65.0, 55.0);
+    move_to(&mut harness, 157.0, 165.0);
+    let before = vertical_guide(&harness);
+    move_to(&mut harness, 157.0, 180.0);
+
+    assert!(before.is_some());
+    assert_eq!(vertical_guide(&harness), before);
+    assert_eq!(target(&harness).min().x, 140.0);
+}
+
+#[test]
+fn a_half_pixel_center_snaps_to_one_pixel_across_slow_frames() {
+    let mut harness = harness_with_layers(vec![
+        layer(0, None, rect(15.0, 10.0, 330.0, 175.0)),
+        layer(1, Some(0), rect(45.0, 40.0, 85.0, 70.0)),
+        layer(2, Some(0), rect(140.0, 100.0, 231.0, 135.0)),
+    ]);
+    begin_move(&mut harness, 65.0, 55.0);
+    let mut positions = Vec::new();
+    let mut lines = Vec::new();
+    let samples = [
+        182.0, 183.0, 184.0, 185.0, 185.1, 184.9, 186.0, 187.0, 188.0, 189.0,
+    ];
+    for x in samples {
+        move_to(&mut harness, x, 61.0);
+        positions.push(target(&harness).min().x);
+        lines.push(vertical_guide(&harness));
+    }
+
+    assert_eq!(positions, [165.0; 10]);
+    assert!(lines[0].is_some());
+    assert_eq!(lines, [lines[0]; 10]);
+}
+
+#[test]
+fn slow_drag_does_not_flip_between_nearby_guides() {
+    let mut harness = harness_with_layers(vec![
+        layer(0, None, rect(15.0, 10.0, 330.0, 175.0)),
+        layer(1, Some(0), rect(45.0, 40.0, 85.0, 70.0)),
+        layer(2, Some(0), rect(140.0, 100.0, 245.0, 135.0)),
+        layer(3, Some(0), rect(144.0, 140.0, 280.0, 165.0)),
+    ]);
+    begin_move(&mut harness, 65.0, 55.0);
+    let mut lines = Vec::new();
+    for x in [
+        157.0, 158.0, 159.0, 160.0, 161.0, 162.0, 163.0, 162.0, 163.0, 164.0, 165.0, 166.0,
+    ] {
+        move_to(&mut harness, x, 61.0);
+        lines.push(vertical_guide(&harness));
+    }
+
+    assert!(lines.iter().all(Option::is_some));
+    assert_eq!(
+        lines.windows(2).filter(|pair| pair[0] != pair[1]).count(),
+        1
+    );
+}
+
+fn buttons() -> Harness<'static, Editor> {
+    harness_with_layers(vec![
+        layer(0, None, rect(30.0, 70.0, 60.0, 115.0)),
+        layer(1, None, rect(93.0, 80.0, 117.0, 103.0)),
+        layer(2, None, rect(203.0, 72.0, 250.0, 112.0)),
+    ])
+}
+
+fn gap_labels(harness: &Harness<'_, Editor>, label: &str) -> usize {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .filter(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == label)
+        })
+        .count()
+}
+
+#[test]
+fn moving_the_middle_button_equalizes_horizontal_gaps_and_shows_both() {
+    let mut harness = buttons();
+    begin_move(&mut harness, 105.0, 91.0);
+    let end = move_to(&mut harness, 129.0, 91.0);
+    let gaps = (gap_labels(&harness, "59"), gap_labels(&harness, "60"));
+    harness.drop_at(end);
+    harness.run();
+
+    assert_eq!(target(&harness).min().x, 119.0);
+    assert_eq!(gaps, (1, 1));
+    assert_eq!(gap_labels(&harness, "59") + gap_labels(&harness, "60"), 0);
+}
+
+#[test]
+fn moving_the_middle_button_equalizes_vertical_gaps() {
+    let mut harness = harness_with_layers(vec![
+        layer(0, None, rect(130.0, 20.0, 175.0, 46.0)),
+        layer(1, None, rect(140.0, 70.0, 163.0, 94.0)),
+        layer(2, None, rect(132.0, 176.0, 172.0, 188.0)),
+    ]);
+    begin_move(&mut harness, 151.0, 82.0);
+    move_to(&mut harness, 151.0, 108.0);
+
+    assert_eq!(target(&harness).min().y, 99.0);
+    assert_eq!(gap_labels(&harness, "53"), 2);
+}
+
+#[test]
+fn moving_out_of_the_neighbors_row_releases_equal_spacing() {
+    let mut harness = buttons();
+    begin_move(&mut harness, 105.0, 91.0);
+    move_to(&mut harness, 129.0, 91.0);
+    let snapped = target(&harness).min().x;
+    move_to(&mut harness, 129.0, 145.0);
+
+    assert_eq!(snapped, 119.0);
+    assert_eq!(target(&harness).min().x, 117.0);
+    assert_eq!(gap_labels(&harness, "59"), 0);
+}
+
+#[test]
+fn command_releases_equal_spacing_mid_drag() {
+    let mut harness = buttons();
+    begin_move(&mut harness, 105.0, 91.0);
+    move_to(&mut harness, 129.0, 91.0);
+    let snapped = target(&harness).min().x;
+    harness.event(Event::ModifiersChanged(Modifiers::COMMAND));
+    harness.run();
+
+    assert_eq!(snapped, 119.0);
+    assert_eq!(target(&harness).min().x, 117.0);
+    assert_eq!(gap_labels(&harness, "59"), 0);
+}
+
+#[test]
+fn g_turns_off_equal_spacing() {
+    let mut harness = buttons();
+    begin_move(&mut harness, 105.0, 91.0);
+    move_to(&mut harness, 129.0, 91.0);
+    let snapped = target(&harness).min().x;
+    harness.key_press(Key::G);
+    harness.run();
+
+    assert_eq!(snapped, 119.0);
+    assert_eq!(target(&harness).min().x, 117.0);
+    assert_eq!(gap_labels(&harness, "59"), 0);
+}

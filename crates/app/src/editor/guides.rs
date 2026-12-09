@@ -142,14 +142,32 @@ impl Candidates {
                 }
             }
         }
-        for line in alignment_points(min.y, max.y) {
-            consider_line(
-                &mut self.y,
-                line,
-                extend.then_some([min.x, max.x]),
-                &probes[1],
-                threshold,
-            );
+        if let Some(motion) = probe.motion {
+            let original = [probe.positions[0], probe.positions[2]];
+            let nearest = Neighbors::nearest(&self.siblings, moving, axis);
+            let held = previous.and_then(|snap| match snap.kind {
+                SnapKind::Spacing(neighbors) => Some(neighbors),
+                SnapKind::Alignment { .. } => None,
+            });
+            for neighbors in nearest
+                .into_iter()
+                .chain(held.filter(|held| Some(*held) != nearest))
+            {
+                if let Some((offset, difference)) =
+                    neighbors.offset(&self.siblings, moving, axis, motion, original)
+                    && probe.offsets.contains(&offset)
+                {
+                    choice.consider(
+                        Snap {
+                            kind: SnapKind::Spacing(neighbors),
+                            offset,
+                            centers: 0,
+                            gap: 0.0,
+                        },
+                        difference,
+                    );
+                }
+            }
         }
         choice.finish()
     }
@@ -159,6 +177,32 @@ impl Candidates {
             snaps.x.map(|snap| self.guide(snap, moving, Axis::X)),
             snaps.y.map(|snap| self.guide(snap, moving, Axis::Y)),
         ]
+    }
+
+    fn guide(&self, snap: Snap, moving: Rect, axis: Axis) -> Guide {
+        match snap.kind {
+            SnapKind::Alignment { line, .. } => {
+                let across = axis.across();
+                let [mut start, mut end] = across.span(moving);
+                for rect in self
+                    .siblings
+                    .iter()
+                    .copied()
+                    .chain(self.container.then_some(self.boundary))
+                {
+                    let [min, max] = axis.span(rect);
+                    if alignment_points(min, max).contains(&line) {
+                        let [first, last] = across.span(rect);
+                        start = start.min(first);
+                        end = end.max(last);
+                    }
+                }
+                Guide::Alignment([axis.point(line, start), axis.point(line, end)])
+            }
+            SnapKind::Spacing(neighbors) => {
+                Guide::Spacing(neighbors.measurements(&self.siblings, moving, axis))
+            }
+        }
     }
 }
 
@@ -238,18 +282,33 @@ impl Choice {
             best: None,
             held: None,
         }
-        if snap.offset.abs() <= offset.abs() {
-            return;
+    }
+
+    fn consider(&mut self, snap: Snap, distance: f32) {
+        if distance <= self.threshold * 1.5
+            && self
+                .previous
+                .is_some_and(|previous| previous.kind == snap.kind)
+            && self.held.is_none_or(|held| snap.closer_than(held))
+        {
+            self.held = Some(snap);
         }
         if distance <= self.threshold && self.best.is_none_or(|best| snap.closer_than(best)) {
             self.best = Some(snap);
         }
     }
-    *best = Some(Snap {
-        line,
-        offset,
-        extent,
-    });
+
+    fn finish(self) -> Option<Snap> {
+        match (self.best, self.held) {
+            (Some(best), Some(held))
+                if best.offset.abs() + self.threshold / 3.0 < held.offset.abs() =>
+            {
+                Some(best)
+            }
+            (_, Some(held)) => Some(held),
+            (best, None) => best,
+        }
+    }
 }
 
 fn center(rect: Rect) -> Point {
@@ -258,10 +317,10 @@ fn center(rect: Rect) -> Point {
     Point::new(min.x.midpoint(max.x), min.y.midpoint(max.y))
 }
 
-fn descends_from_drag(
-    document: &Document,
-    layer: &Layer,
-    dragged: &impl Fn(LayerId) -> bool,
+fn in_drag<'a>(
+    document: &'a Document,
+    mut layer: &'a Layer,
+    dragged: impl Fn(LayerId) -> bool,
 ) -> bool {
     loop {
         if dragged(layer.id) {

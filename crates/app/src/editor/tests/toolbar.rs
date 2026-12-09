@@ -117,3 +117,91 @@ fn toolbar_picker_remembers_the_chosen_color_and_a_recent_swatch_restyles_the_ma
         chosen
     );
 }
+
+#[test]
+fn dragging_empty_titlebar_space_requests_a_window_move_but_dragging_a_tool_does_not() {
+    let mut harness = harness();
+    harness.set_size(vec2(1280.0, 860.0)).run();
+    let from = empty_titlebar_point(&harness);
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.step();
+    let to = from + vec2(0.0, 10.0);
+    harness.hover_at(to);
+    harness.step();
+    assert!(
+        harness.output().viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&egui::ViewportCommand::StartDrag)
+    );
+    harness.drop_at(to);
+    harness.run();
+
+    let tool = harness.get_by_label("Arrow").rect().center();
+    harness.hover_at(tool);
+    harness.drag_at(tool);
+    harness.step();
+    harness.hover_at(tool + vec2(0.0, 10.0));
+    harness.step();
+    assert!(
+        !harness.output().viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&egui::ViewportCommand::StartDrag)
+    );
+}
+
+#[test]
+fn double_clicking_empty_titlebar_space_toggles_window_zoom() {
+    for maximized in [false, true] {
+        let mut harness = harness();
+        harness.set_size(vec2(1280.0, 860.0)).run();
+        let at = empty_titlebar_point(&harness);
+        harness
+            .input_mut()
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .maximized = Some(maximized);
+        for _ in 0..2 {
+            harness.hover_at(at);
+            harness.drag_at(at);
+            harness.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        assert!(
+            harness.output().viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Maximized(!maximized))
+        );
+    }
+}
+
+fn empty_titlebar_point(harness: &egui_kittest::Harness<'_, crate::editor::Editor>) -> egui::Pos2 {
+    let size = harness.get_by_label("L").rect();
+    let undo = harness.get_by_label("Undo").rect();
+    egui::pos2((size.right() + undo.left()) / 2.0, size.center().y)
+}
+
+#[test]
+fn resizing_editor_to_minimum_width_keeps_the_color_picker_visible() {
+    let mut harness = harness();
+    harness.set_size(vec2(1280.0, 860.0)).run();
+    harness.get_by_label("Outline shape").click();
+    harness.run();
+    harness.set_size(vec2(640.0, 860.0)).run();
+
+    let copy = harness.get_by_label("Copy").rect();
+    let well = harness.get_by_label("Color picker").rect();
+    assert!(!copy.intersects(well));
+    let color = crate::editor::canvas::color32(harness.state().style.color);
+    assert!(harness.output().shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, Shape::Rect(shape)
+            if shape.fill == color && well.contains_rect(shape.rect)
+                && clipped.clip_rect.contains_rect(shape.rect))
+    }));
+}

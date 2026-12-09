@@ -117,10 +117,52 @@ pub(super) fn show(editor: &mut Editor, ui: &mut Ui) {
     }
 }
 
-        let actions_width = ACTION_WIDTH + ui.spacing().item_spacing.x + COPY_WIDTH;
-        ui.add_space((ui.available_size_before_wrap().x - actions_width).max(0.0));
-        if action(ui, "Save", icon::FLOPPY_DISK, SAVE).clicked() {
-            editor.save();
+fn title(ui: &mut Ui) {
+    let response = titlebar_hit_area(ui, TITLE_WIDTH);
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, "Scattershot"));
+    ui.painter().text(
+        response.rect.left_center(),
+        Align2::LEFT_CENTER,
+        "Scattershot",
+        FontId::new(14.0, semibold()),
+        INK,
+    );
+}
+
+fn titlebar_hit_area(ui: &mut Ui, width: f32) -> Response {
+    let (_, response) = ui.allocate_exact_size(vec2(width, BUTTON_HEIGHT), Sense::click_and_drag());
+    if response.double_clicked_by(PointerButton::Primary) {
+        let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
+        ui.ctx()
+            .send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+    } else if response.drag_started_by(PointerButton::Primary) {
+        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+    }
+    response
+}
+
+fn show_tool(editor: &mut Editor, ui: &mut Ui, tool: Tool) {
+    if tool_button(ui, tool, editor.tool == tool).clicked() {
+        editor.set_tool(tool);
+    }
+}
+
+fn style_controls(editor: &mut Editor, ui: &mut Ui) {
+    colors(editor, ui);
+    divider(ui);
+    for (label, factor, radius) in SIZES {
+        let size = size_for(editor.default_size, factor);
+        let response = button(
+            ui,
+            14.0,
+            Role::Button,
+            label,
+            Some(editor.style.size == size),
+        );
+        ui.painter()
+            .circle_filled(response.rect.center(), radius, INK);
+        if response.clicked() {
+            editor.set_size(size);
         }
     }
 }

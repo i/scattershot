@@ -73,7 +73,9 @@ impl LayerDrag {
     }
 
     pub(super) fn guides(&self) -> &GuideLines {
-        &self.guides
+        self.guides
+            .as_ref()
+            .map_or(&[None, None], |guides| &guides.lines)
     }
 
     pub(super) fn update(
@@ -138,13 +140,10 @@ impl LayerDrag {
 struct SnapFrame<'a> {
     candidates: &'a Candidates,
     previous: Snaps,
-fn move_target(
-    bounds: Rect,
-    offset: Point,
     threshold: Option<f32>,
-    dragged: impl Fn(LayerId) -> bool,
-) -> (Point, GuideLines) {
-    let image = document.size();
+}
+
+fn move_target(image: Size, bounds: Rect, offset: Point, frame: SnapFrame<'_>) -> (Point, Snaps) {
     let min = bounds.min();
     let max = bounds.max();
     let left = -min.x;
@@ -167,13 +166,9 @@ fn move_target(
                 motion: Some(dy),
             },
         ];
-        snaps = Snaps::find(
-            document,
-            bounds.translate(dx, dy),
-            probes,
-            threshold,
-            dragged,
-        );
+        snaps = frame
+            .candidates
+            .find(bounds.translate(dx, dy), probes, threshold, frame.previous);
         if let Some(snap) = &snaps.x {
             dx += snap.offset;
         }
@@ -257,7 +252,9 @@ fn resize_target(
             room.height,
         ),
     ];
-    let mut snaps = Snaps::find(document, target, probes, threshold, |layer| layer == id);
+    let mut snaps = frame
+        .candidates
+        .find(target, probes, threshold, frame.previous);
     let mut snapped_corner = dragged_corner;
     if keep_aspect {
         if let (Some(x), Some(y)) = (&snaps.x, &snaps.y) {

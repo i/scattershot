@@ -29,7 +29,9 @@ pub(crate) use self::theme::install_fonts;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use egui::{Align, CentralPanel, Layout, Panel, Role, Sense, Ui, WidgetInfo};
+use egui::{
+    Align, CentralPanel, FontId, Frame, Layout, Margin, Panel, Role, Sense, Ui, WidgetInfo,
+};
 use scattershot_core::{AnnotationId, Color, Document, LayerId, Style};
 
 use self::detection::Detection;

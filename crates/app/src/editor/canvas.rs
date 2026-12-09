@@ -29,7 +29,15 @@ impl Editor {
         hover: Option<Point>,
     ) {
         let view = self.viewport.view();
-        painter.rect_filled(rect, 0.0, CANVAS_BACKGROUND);
+        painter.rect_filled(rect, 0.0, super::theme::SURROUND);
+        let image =
+            scattershot_core::Rect::from_origin_size(Point::default(), self.document.size());
+        painter.rect_stroke(
+            view.rect_to_screen(image),
+            0.0,
+            Stroke::new(1.0, Color32::from_gray(65)),
+            StrokeKind::Outside,
+        );
         let resizing = match &self.gesture {
             Some(ActiveGesture::Layer(drag)) => drag.resize_original(),
             _ => None,
@@ -115,6 +123,67 @@ impl Editor {
 fn paint_guides(painter: &Painter, view: View, guides: &GuideLines) {
     let stroke = Stroke::new(1.0, GUIDE_COLOR);
     let pixels_per_point = painter.ctx().pixels_per_point();
+    for guide in guides.iter().flatten() {
+        if let Guide::Alignment(line) = guide {
+            paint_guide_segment(
+                painter,
+                line.map(|point| view.to_screen(point)),
+                stroke,
+                pixels_per_point,
+            );
+        }
+    }
+    // Keep measurement labels legible where an alignment line crosses them.
+    for (axis, guide) in guides.iter().enumerate() {
+        if let Some(Guide::Spacing(gaps)) = guide {
+            for gap in gaps.iter().flatten() {
+                paint_gap(painter, view, *gap, axis == 0, stroke, pixels_per_point);
+            }
+        }
+    }
+}
+
+fn paint_gap(
+    painter: &Painter,
+    view: View,
+    gap: [Point; 2],
+    horizontal: bool,
+    stroke: Stroke,
+    pixels_per_point: f32,
+) {
+    let [start, end] = gap.map(|point| view.to_screen(point));
+    let tick = if horizontal {
+        vec2(0.0, 3.0)
+    } else {
+        vec2(3.0, 0.0)
+    };
+    paint_guide_segment(painter, [start, end], stroke, pixels_per_point);
+    for at in [start, end] {
+        paint_guide_segment(painter, [at - tick, at + tick], stroke, pixels_per_point);
+    }
+
+    let label = format!("{:.0}", gap[0].distance(gap[1]));
+    let galley = painter.layout_no_wrap(label, FontId::proportional(10.0), GUIDE_COLOR);
+    let midpoint = start.lerp(end, 0.5);
+    let text_rect = if horizontal {
+        Align2::CENTER_BOTTOM.anchor_size(midpoint - vec2(0.0, 4.0), galley.size())
+    } else {
+        Align2::LEFT_CENTER.anchor_size(midpoint + vec2(4.0, 0.0), galley.size())
+    };
+    painter.rect_filled(
+        text_rect.expand2(vec2(2.0, 0.0)),
+        2.0,
+        Color32::from_gray(24),
+    );
+    painter.galley(text_rect.min, galley, GUIDE_COLOR);
+}
+
+fn paint_guide_segment(
+    painter: &Painter,
+    [mut start, mut end]: [Pos2; 2],
+    stroke: Stroke,
+    pixels_per_point: f32,
+) {
     let half_stroke = stroke.width * pixels_per_point * 0.5;
     let align = |point: f32| {
         ((point * pixels_per_point - half_stroke).round() + half_stroke) / pixels_per_point
