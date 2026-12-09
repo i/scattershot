@@ -39,7 +39,6 @@ pub fn request_permission() {
 
 pub fn grab() -> Result<Capture, CaptureError> {
     if !CGPreflightScreenCaptureAccess() {
-        permission::explain_missing();
         return Err(CaptureError::PermissionDenied);
     }
 
