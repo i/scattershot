@@ -1,9 +1,9 @@
 use std::sync::LazyLock;
 
 use egui::{
-    Align2, Color32, Context, FontId, Frame, Id, KeyboardShortcut, Margin, Popup,
-    PopupCloseBehavior, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo,
-    vec2,
+    Align2, Color32, Context, FontId, Frame, Id, KeyboardShortcut, Margin, PointerButton, Popup,
+    PopupCloseBehavior, Pos2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, ViewportCommand,
+    WidgetInfo, vec2,
 };
 use egui_phosphor::regular as icon;
 use scattershot_core::Color;
@@ -14,27 +14,45 @@ use super::shortcuts::{COPY_AND_FINISH, REDO, SAVE, UNDO};
 use super::theme::{ACCENT, CORNER_RADIUS, icon_font, semibold};
 use super::tool::{ShapeKind, Tool};
 
-const CHROME: Color32 = Color32::from_rgb(244, 244, 247);
+const CHROME: Color32 = Color32::from_rgb(43, 43, 45);
 
-const DIVIDER: Color32 = Color32::from_gray(214);
+const DIVIDER: Color32 = Color32::from_gray(65);
 
-const SELECTED: Color32 = Color32::from_rgb(217, 233, 254);
+const SELECTED: Color32 = Color32::from_rgb(68, 73, 84);
 
-const INK: Color32 = Color32::from_rgb(42, 47, 56);
+const HOVERED: Color32 = Color32::from_gray(57);
 
-const MUTED: Color32 = Color32::from_gray(103);
+const PRESSED: Color32 = Color32::from_gray(73);
+
+const INK: Color32 = Color32::from_gray(214);
+
+const MUTED: Color32 = Color32::from_gray(142);
 
 const BUTTON_HEIGHT: f32 = 32.0;
 
+const HORIZONTAL_MARGIN: i8 = 8;
+
+const VERTICAL_MARGIN: i8 = 10;
+
+const CONTROL_SPACING: f32 = 2.0;
+
 const ACTION_WIDTH: f32 = 25.0;
 
-const COPY_WIDTH: f32 = 72.0;
+const COPY_WIDTH: f32 = 66.0;
+
+const ACTION_GROUP_WIDTH: f32 = 3.0 * ACTION_WIDTH + COPY_WIDTH + 3.0 * CONTROL_SPACING;
+
+const TRAFFIC_LIGHT_GAP: f32 = if cfg!(target_os = "macos") { 70.0 } else { 0.0 };
+
+const TITLE_WIDTH: f32 = 84.0;
+
+const INLINE_STYLE_WIDTH: f32 = 800.0;
 
 const RECENT_COLOR_LIMIT: usize = 5;
 
 const SWATCH_BORDER: Stroke = Stroke {
     width: 1.0,
-    color: Color32::from_black_alpha(42),
+    color: Color32::from_rgba_premultiplied(53, 53, 53, 53),
 };
 
 static COLOR_PICKER_ID: LazyLock<Id> = LazyLock::new(|| Id::unique("editor_color_picker"));
@@ -45,8 +63,17 @@ const SIZES: [(&str, f32, f32); 3] = [("S", 0.6, 2.0), ("M", 1.0, 3.0), ("L", 1.
 pub(super) fn frame() -> Frame {
     Frame::new()
         .fill(CHROME)
-        .stroke(Stroke::new(1.0, DIVIDER))
-        .inner_margin(Margin::symmetric(8, 5))
+        .inner_margin(Margin::symmetric(HORIZONTAL_MARGIN, VERTICAL_MARGIN))
+}
+
+pub(super) fn height(ui: &Ui) -> f32 {
+    let inner_width = ui.available_width() - 2.0 * f32::from(HORIZONTAL_MARGIN);
+    let mut height = BUTTON_HEIGHT + 2.0 * f32::from(VERTICAL_MARGIN);
+    if inner_width < INLINE_STYLE_WIDTH {
+        // The panel clips to its previous height unless the new row is reserved before painting.
+        height += BUTTON_HEIGHT + ui.spacing().item_spacing.y;
+    }
+    height
 }
 
 pub(super) fn color_picker_open(ctx: &Context) -> bool {
@@ -54,58 +81,69 @@ pub(super) fn color_picker_open(ctx: &Context) -> bool {
 }
 
 pub(super) fn show(editor: &mut Editor, ui: &mut Ui) {
-    ui.spacing_mut().item_spacing.x = 1.0;
+    ui.spacing_mut().item_spacing.x = CONTROL_SPACING;
     ui.spacing_mut().interact_size.y = BUTTON_HEIGHT;
-    ui.horizontal_wrapped(|ui| {
+    let inline_style = ui.available_width() >= INLINE_STYLE_WIDTH;
+    ui.horizontal(|ui| {
+        ui.add_space(TRAFFIC_LIGHT_GAP);
+        title(ui);
+        for tool in [Tool::Select, Tool::Layers] {
+            show_tool(editor, ui, tool);
+        }
+        divider(ui);
         for tool in Tool::ALL {
-            if tool_button(ui, tool, editor.tool == tool).clicked() {
-                editor.set_tool(tool);
+            if !matches!(tool, Tool::Select | Tool::Layers) {
+                show_tool(editor, ui, tool);
             }
         }
         if matches!(editor.tool, Tool::Outline | Tool::Filled) {
             shape_toggle(ui, &mut editor.shape_kind);
         }
-        divider(ui);
-        colors(editor, ui);
-        divider(ui);
-        for (label, factor, radius) in SIZES {
-            let size = size_for(editor.default_size, factor);
-            let response = button(
-                ui,
-                14.0,
-                Role::Button,
-                label,
-                Some(editor.style.size == size),
-            );
-            ui.painter()
-                .circle_filled(response.rect.center(), radius, INK);
-            if response.clicked() {
-                editor.set_size(size);
-            }
+        if inline_style {
+            divider(ui);
+            style_controls(editor, ui);
         }
-        divider(ui);
-        let undo = ui.add_enabled_ui(editor.history.can_undo(), |ui| {
-            action(ui, "Undo", icon::ARROW_COUNTER_CLOCKWISE, UNDO)
+        let empty_width = ui.available_width() - ACTION_GROUP_WIDTH - CONTROL_SPACING;
+        if empty_width > 0.0 {
+            titlebar_hit_area(ui, empty_width);
+        }
+        actions(editor, ui);
+    });
+    if !inline_style {
+        ui.horizontal(|ui| {
+            ui.add_space(TRAFFIC_LIGHT_GAP + TITLE_WIDTH + CONTROL_SPACING);
+            style_controls(editor, ui);
         });
-        if undo.inner.clicked() {
-            editor.undo();
-        }
-        let redo = ui.add_enabled_ui(editor.history.can_redo(), |ui| {
-            action(ui, "Redo", icon::ARROW_CLOCKWISE, REDO)
-        });
-        if redo.inner.clicked() {
-            editor.redo();
-        }
+    }
+}
 
         let actions_width = ACTION_WIDTH + ui.spacing().item_spacing.x + COPY_WIDTH;
         ui.add_space((ui.available_size_before_wrap().x - actions_width).max(0.0));
         if action(ui, "Save", icon::FLOPPY_DISK, SAVE).clicked() {
             editor.save();
         }
-        if copy_button(ui).clicked() {
-            editor.copy();
-        }
+    }
+}
+
+fn actions(editor: &mut Editor, ui: &mut Ui) {
+    let undo = ui.add_enabled_ui(editor.history.can_undo(), |ui| {
+        action(ui, "Undo", icon::ARROW_COUNTER_CLOCKWISE, UNDO)
     });
+    if undo.inner.clicked() {
+        editor.undo();
+    }
+    let redo = ui.add_enabled_ui(editor.history.can_redo(), |ui| {
+        action(ui, "Redo", icon::ARROW_CLOCKWISE, REDO)
+    });
+    if redo.inner.clicked() {
+        editor.redo();
+    }
+    if action(ui, "Save", icon::FLOPPY_DISK, SAVE).clicked() {
+        editor.save();
+    }
+    if copy_button(ui).clicked() {
+        editor.copy();
+    }
 }
 
 pub(super) fn size_for(default_size: f32, factor: f32) -> f32 {
@@ -121,9 +159,9 @@ fn button(ui: &mut Ui, width: f32, role: Role, label: &str, selected: Option<boo
     let fill = if selected == Some(true) {
         SELECTED
     } else if response.is_pointer_button_down_on() {
-        Color32::from_gray(221)
+        PRESSED
     } else if response.hovered() {
-        Color32::from_gray(232)
+        HOVERED
     } else {
         Color32::TRANSPARENT
     };
@@ -140,7 +178,7 @@ fn button(ui: &mut Ui, width: f32, role: Role, label: &str, selected: Option<boo
 }
 
 fn tool_button(ui: &mut Ui, tool: Tool, selected: bool) -> Response {
-    let response = button(ui, 32.0, Role::Button, tool.label(), Some(selected));
+    let response = button(ui, 30.0, Role::Button, tool.label(), Some(selected));
     let center = response.rect.center() - vec2(1.0, 1.5);
     let (glyph, second) = match tool {
         Tool::Select => (icon::SELECTION, None),
@@ -165,7 +203,7 @@ fn tool_button(ui: &mut Ui, tool: Tool, selected: bool) -> Response {
         response.rect.right_bottom() - vec2(2.0, 1.0),
         Align2::RIGHT_BOTTOM,
         key,
-        FontId::proportional(9.0),
+        FontId::proportional(8.0),
         MUTED,
     );
     response.on_hover_ui(|ui| {
@@ -189,7 +227,7 @@ fn shape_toggle(ui: &mut Ui, kind: &mut ShapeKind) {
     }
     ui.painter().set(
         backdrop,
-        egui::Shape::rect_filled(bounds, CORNER_RADIUS, Color32::from_gray(234)),
+        egui::Shape::rect_filled(bounds, CORNER_RADIUS, Color32::from_gray(37)),
     );
 }
 
@@ -299,30 +337,21 @@ fn action(ui: &mut Ui, label: &str, glyph: &str, shortcut: KeyboardShortcut) -> 
 }
 
 fn copy_button(ui: &mut Ui) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(COPY_WIDTH, BUTTON_HEIGHT), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Copy"));
-    let fill = if response.is_pointer_button_down_on() {
-        Color32::from_rgb(0, 91, 193)
-    } else if response.hovered() {
-        Color32::from_rgb(0, 110, 226)
-    } else {
-        ACCENT
-    };
-    ui.painter().rect_filled(rect, CORNER_RADIUS, fill);
-    if response.has_focus() {
+    let response = button(ui, COPY_WIDTH, Role::Button, "Copy", None);
+    if !response.has_focus() {
         ui.painter().rect_stroke(
-            rect.shrink(2.0),
-            4.0,
-            Stroke::new(1.0, Color32::WHITE),
+            response.rect.shrink2(vec2(1.0, 2.0)),
+            CORNER_RADIUS,
+            Stroke::new(1.0, Color32::from_gray(105)),
             StrokeKind::Inside,
         );
     }
     ui.painter().text(
-        rect.center(),
+        response.rect.center(),
         Align2::CENTER_CENTER,
-        "Copy ⌘↵",
-        FontId::new(12.0, semibold()),
-        Color32::WHITE,
+        "Copy",
+        FontId::new(13.0, semibold()),
+        INK,
     );
     response.on_hover_ui(|ui| {
         ui.label(format!(

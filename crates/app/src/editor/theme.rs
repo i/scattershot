@@ -7,6 +7,8 @@ pub(super) const ACCENT: Color32 = Color32::from_rgb(10, 132, 255);
 
 pub(super) const CORNER_RADIUS: u8 = 6;
 
+pub(super) const SURROUND: Color32 = Color32::from_rgb(30, 30, 31);
+
 const INTER_REGULAR: &str = "Inter Regular";
 
 const INTER_SEMIBOLD: &str = "Inter SemiBold";
@@ -50,9 +52,12 @@ pub(crate) fn install_fonts(ctx: &Context) {
         .insert(FILLED_ICON_FAMILY.clone(), vec![PHOSPHOR_FILL.into()]);
     ctx.set_fonts(fonts);
 
-    ctx.set_theme(Theme::Light);
-    ctx.style_mut_of(Theme::Light, |style| {
+    ctx.set_theme(Theme::Dark);
+    ctx.style_mut_of(Theme::Dark, |style| {
         style.visuals.selection.bg_fill = ACCENT;
+        style.visuals.panel_fill = SURROUND;
+        style.visuals.window_fill = Color32::from_gray(46);
+        style.visuals.weak_text_color = Some(Color32::from_gray(150));
         style.visuals.window_corner_radius = CORNER_RADIUS.into();
         style.visuals.menu_corner_radius = CORNER_RADIUS.into();
     });

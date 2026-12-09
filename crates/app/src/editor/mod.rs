@@ -118,22 +118,31 @@ impl Editor {
         }
         shortcuts::handle(self, ui);
         Panel::top("toolbar")
+            .exact_size(toolbar::height(ui))
             .frame(toolbar::frame())
             .show(ui, |ui| toolbar::show(self, ui));
-        Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        Panel::bottom("status")
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .fill(theme::SURROUND)
+                    .inner_margin(Margin::symmetric(10, 5)),
+            )
+            .show(ui, |ui| self.status_bar(ui));
         CentralPanel::no_frame().show(ui, |ui| self.canvas(ui));
         self.sprites.end_frame();
     }
 
     fn status_bar(&self, ui: &mut Ui) {
+        ui.style_mut().override_font_id = Some(FontId::proportional(11.0));
         ui.horizontal(|ui| {
-            let lock_reason = (self.status != layers::NESTED_SELECTION)
+            let lock_reason = (self.status != layers::OVERLAPPING_SELECTION)
                 .then(|| self.layer_lock_reason())
                 .flatten();
             if self.status == layers::HINT {
-                ui.label(lock_reason.unwrap_or(&self.status));
+                ui.weak(lock_reason.unwrap_or(&self.status));
             } else {
-                ui.label(&self.status);
+                ui.weak(&self.status);
                 if let Some(reason) = lock_reason {
                     ui.weak(reason);
                 }

@@ -71,6 +71,10 @@ pub(crate) fn editor_viewport(title: &str) -> ViewportBuilder {
         .with_title(title)
         .with_inner_size([1280.0, 860.0])
         .with_min_inner_size([640.0, 400.0])
+        .with_fullsize_content_view(true)
+        .with_title_shown(false)
+        .with_titlebar_shown(false)
+        .with_titlebar_buttons_shown(true)
 }
 
 struct OneShot<'a> {
