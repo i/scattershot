@@ -116,7 +116,10 @@ impl Editor {
         Some(ActiveGesture::Layer(LayerDrag::move_layers(press, rects)))
     }
 
-    pub(super) fn select_in_marquee(&mut self, bounds: Rect, additive: bool) {
+    /// Selects every editable layer the box touches, outermost first, apart
+    /// from the containers the drag started in: dragging inside a card picks
+    /// its contents, not the card.
+    pub(super) fn select_in_marquee(&mut self, bounds: Rect, anchor: Point, additive: bool) {
         if !additive {
             if let Some(Selection::Layers(ids)) = &mut self.selection {
                 ids.clear();
@@ -130,7 +133,7 @@ impl Editor {
             .filter(|layer| {
                 !self.selected_layers().contains(&layer.id)
                     && visible_rect(&self.document, layer)
-                        .is_some_and(|rect| bounds.contains_rect(rect))
+                        .is_some_and(|rect| bounds.overlaps(rect) && !rect.contains(anchor))
                     && self.document.is_editable(layer.id)
             })
             .map(|layer| (layer.id, layer.source.width() * layer.source.height()))

@@ -153,6 +153,22 @@ fn dragging_from_inside_an_unselected_container_marquees_its_children_without_mo
 }
 
 #[test]
+fn marquee_selects_a_layer_it_only_partly_covers() {
+    let mut harness = harness(marquee_layers());
+    drag_pixels(&mut harness, (40.0, 40.0), (120.0, 85.0));
+
+    assert_eq!(harness.state().selected_layers(), &[LayerId(1), LayerId(2)]);
+}
+
+#[test]
+fn marquee_started_outside_a_container_selects_the_container_it_crosses() {
+    let mut harness = harness(marquee_layers());
+    drag_pixels(&mut harness, (230.0, 10.0), (150.0, 100.0));
+
+    assert_eq!(harness.state().selected_layers(), &[LayerId(0)]);
+}
+
+#[test]
 fn shift_marquee_adds_layers_to_the_current_selection() {
     let mut harness = harness(marquee_layers());
     click(&mut harness, 255.0, 60.0);

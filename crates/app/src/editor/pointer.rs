@@ -65,9 +65,10 @@ impl Editor {
             }
         }
         if stopped {
-            if let Some(ActiveGesture::Marquee { bounds, .. }) = self.gesture {
+            if let Some(ActiveGesture::Marquee { bounds, anchor }) = self.gesture {
                 self.gesture = None;
-                self.select_in_marquee(bounds, ctx.input(release_modifiers).shift);
+                let additive = ctx.input(release_modifiers).shift;
+                self.select_in_marquee(bounds, anchor, additive);
             } else {
                 self.finish_drag();
             }

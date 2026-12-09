@@ -35,7 +35,7 @@ Press **⌘⇧2**. The screen freezes. Drag a box around the part you want. Or p
 
 The editor opens in **Select**. Grab a button or annotation and move it. For a detected layer, the old spot fills in. Drag a selected corner to resize, hit **Delete** to remove, or double-click text to edit it.
 
-Drag a box from empty space or from inside an unselected container to select the layers fully inside the box. Hold **Shift** to add to your selection.
+Drag a box from empty space or from inside an unselected container to select every layer the box touches. Containers you start the drag inside are left out, so dragging inside a card picks what is in it. Hold **Shift** to add to your selection.
 
 ![The dashboard’s Quick Create button moves down the sidebar. Its old spot fills in.](docs/readme/move.webp)
 
