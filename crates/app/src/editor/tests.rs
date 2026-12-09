@@ -1,7 +1,5 @@
 mod layers;
 
-use std::path::PathBuf;
-
 use egui::{Event, Key, Modifiers, Pos2, vec2};
 use egui_kittest::{
     Harness,
@@ -19,7 +17,7 @@ fn harness() -> Harness<'static, Editor> {
 fn harness_with_layers(layers: Vec<Layer>) -> Harness<'static, Editor> {
     let (width, height) = (400, 200);
     let screenshot = Screenshot {
-        path: PathBuf::from("unused.png"),
+        name: "fixture".into(),
         width,
         height,
         rgba: vec![255; (width * height * 4) as usize],

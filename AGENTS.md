@@ -78,7 +78,7 @@ tools          Repository checks.
 ```
 
 Coordinates in `core` and `render` are pixels of the screenshot, origin top
-left. Only `crates/app/src/editor/view.rs` converts to screen points.
+left. `crates/app/src/editor/view.rs` and `crates/app/src/crop/overlay.rs` map pixels to screen points for their respective UIs.
 
 ## Checks
 
