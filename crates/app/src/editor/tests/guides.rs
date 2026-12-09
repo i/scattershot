@@ -2,7 +2,7 @@ use egui::{Event, Key, Modifiers, Pos2};
 use egui_kittest::Harness;
 use scattershot_core::{Layer, LayerId, LayerKind, Point, Rect};
 
-use super::{Editor, click, drag, harness_with_layers, screen};
+use super::{Editor, click, command_drag, drag, harness_with_layers, screen};
 
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
     Rect::from_corners(Point::new(left, top), Point::new(right, bottom))
@@ -338,4 +338,15 @@ fn g_turns_off_equal_spacing() {
     assert_eq!(snapped, 119.0);
     assert_eq!(target(&harness).min().x, 117.0);
     assert_eq!(gap_labels(&harness, "59"), 0);
+}
+
+#[test]
+fn a_copy_dragged_with_command_held_still_snaps() {
+    let mut harness = siblings();
+    let (from, to) = (screen(&harness, 65.0, 55.0), screen(&harness, 157.0, 61.0));
+    command_drag(&mut harness, from, to);
+
+    let document = &harness.state().document;
+    let copy = document.copies().first().expect("the drag made a copy").id;
+    assert_eq!(document.edit(copy).unwrap().target.min().x, 140.0);
 }

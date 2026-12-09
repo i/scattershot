@@ -33,7 +33,7 @@ Press **⌘⇧2**. The screen freezes. Drag a box around the part you want. Or p
 
 ![Two windows on a desktop. The capture overlay highlights the dashboard, narrows to Quick Create, then draws a crop box with a size readout.](docs/readme/capture.webp)
 
-The editor opens in **Select**. Grab a button or annotation and move it. For a detected layer, the old spot fills in. Drag a selected corner to resize, hit **Delete** to remove, or double-click text to edit it.
+The editor opens in **Select**. Grab a button or annotation and move it. For a detected layer, the old spot fills in. Drag a selected corner to resize, hit **Delete** to remove, or double-click text to edit it. Hold **⌘** while you drag to move a copy and leave the original where it was.
 
 Drag a box from empty space or from inside an unselected container to select every layer the box touches. Containers you start the drag inside are left out, so dragging inside a card picks what is in it. Hold **Shift** to add to your selection.
 
@@ -43,7 +43,7 @@ An arrow says “this.” A note says why. A box says “here.” A scribble say
 
 ![On a login page, an arrow and a “Too faint” note point to the password-reset link. A box surrounds the social sign-in buttons, and a scribble underlines Sign up.](docs/readme/marks.webp)
 
-Pink lines line things up and make the gaps match. Hold **⌘** to make the guides go away.
+Pink lines line things up and make the gaps match. Hold **⌘** to make the guides go away, except while dragging a copy.
 
 ![The middle social sign-in button snaps back into the row. Pink guides show the alignment and the matching gaps.](docs/readme/guides.webp)
 
@@ -56,6 +56,7 @@ Pink lines line things up and make the gaps match. Hold **⌘** to make the guid
 | `R` / `F` | Outline / fill; pick box or oval in toolbar |
 | `G` | Smart guides on or off |
 | `⌘C` / `⌘V` | Copy picked layers / paste layers |
+| `⌘`-drag | Drag a copy of a layer or mark |
 | `⌘↵` | Copy picture and prompt; `⌘C` with nothing picked does same |
 | `⌘S` | Save files in `~/Pictures/Scattershot/<timestamp>/` by default |
 

@@ -53,7 +53,11 @@ impl Editor {
                             gesture.update(&mut self.document, pointer, modifiers);
                         }
                     } else {
-                        let snap_threshold = (self.smart_guides && !modifiers.command)
+                        // Command turns snapping off, except in a copy drag,
+                        // where it is held to make the copies.
+                        let bypass = modifiers.command
+                            && !matches!(active, ActiveGesture::Layer(drag) if drag.moves_copies());
+                        let snap_threshold = (self.smart_guides && !bypass)
                             .then(|| view.length_to_image(SNAP_THRESHOLD));
                         active.update(&mut self.document, pointer, modifiers, snap_threshold);
                     }
@@ -93,20 +97,32 @@ impl Editor {
         }
 
         if matches!(self.tool, Tool::Select | Tool::Text) {
-            if let Some(id) = self.hit(ctx, press) {
+            let modifiers = ctx.input(|input| input.modifiers);
+            let copy = self.tool == Tool::Select && modifiers.command;
+            if let Some(hit) = self.hit(ctx, press) {
                 self.clear_layer_selection_notice();
-                self.selection = Some(Selection::Mark(id));
                 self.history.record(&self.document);
+                let id = if copy {
+                    let original = self.document.get(hit).expect("the hit mark exists");
+                    let (style, shape) = (original.style, original.shape.clone());
+                    self.document.add(style, shape)
+                } else {
+                    hit
+                };
+                self.selection = Some(Selection::Mark(id));
                 self.gesture = Some(ActiveGesture::Mark {
                     gesture: Gesture::Move { id, last: press },
                     creating: false,
                 });
             } else if self.tool == Tool::Select {
-                let radius = self.viewport.view().length_to_image(GRAB_RADIUS);
-                let shift = ctx.input(|input| input.modifiers.shift);
-                self.gesture = self.grab_layer_or_marquee(press, radius, shift);
-                if matches!(self.gesture, Some(ActiveGesture::Layer(_))) {
-                    self.history.record(&self.document);
+                if copy && let Some(drag) = self.grab_copies(press) {
+                    self.gesture = Some(drag);
+                } else {
+                    let radius = self.viewport.view().length_to_image(GRAB_RADIUS);
+                    self.gesture = self.grab_layer_or_marquee(press, radius, modifiers.shift);
+                    if matches!(self.gesture, Some(ActiveGesture::Layer(_))) {
+                        self.history.record(&self.document);
+                    }
                 }
             } else {
                 self.selection = None;

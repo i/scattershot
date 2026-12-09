@@ -64,10 +64,12 @@ impl Candidates {
                     .all_layers()
                     .filter(|layer| !in_drag(document, layer, dragged))
                     .filter_map(|layer| Some((layer.id, visible_rect(document, layer)?)))
-                    .filter(|(_, candidate)| candidate.contains(center(rect)))
-                    .min_by(|(_, a), (_, b)| {
-                        (a.width() * a.height()).total_cmp(&(b.width() * b.height()))
+                    // A copy made by dragging starts on its original, which
+                    // would otherwise contain it.
+                    .filter(|(_, candidate)| {
+                        candidate.contains(center(rect)) && area(*candidate) > area(rect)
                     })
+                    .min_by(|(_, a), (_, b)| area(*a).total_cmp(&area(*b)))
                     .map(|(id, _)| id)
             } else {
                 document.layer(id).expect("the dragged layer exists").parent
@@ -331,4 +333,8 @@ fn in_drag<'a>(
         };
         layer = document.layer(parent).expect("the parent exists");
     }
+}
+
+fn area(rect: Rect) -> f32 {
+    rect.width() * rect.height()
 }

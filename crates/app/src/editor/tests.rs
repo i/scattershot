@@ -7,7 +7,7 @@ mod toolbar;
 
 use std::sync::mpsc;
 
-use egui::{Event, Key, Modifiers, Pos2, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::{
     Harness,
     kittest::{NodeT as _, Queryable as _},
@@ -498,6 +498,25 @@ fn toolbar_undo_while_typing_removes_the_text_mark() {
     assert_eq!(shapes(&harness), original);
 }
 
+/// Drags from `from` to `to` with Command held throughout.
+fn command_drag(harness: &mut Harness<'_, Editor>, from: Pos2, to: Pos2) {
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::COMMAND,
+    };
+    harness.hover_at(from);
+    harness.event_modifiers(button(from, true), Modifiers::COMMAND);
+    harness.run();
+    for pos in [from + (to - from) / 2.0, to] {
+        harness.event_modifiers(Event::PointerMoved(pos), Modifiers::COMMAND);
+        harness.run();
+    }
+    harness.event_modifiers(button(to, false), Modifiers::COMMAND);
+    harness.run();
+}
+
 fn draw_rectangle(harness: &mut Harness<'_, Editor>) {
     harness.key_press(Key::R);
     harness.run();
@@ -717,4 +736,23 @@ fn a_narrow_window_truncates_the_status_hint_before_the_size_readout() {
         hint.max.x <= readout.min.x,
         "hint {hint:?} runs under readout {readout:?}"
     );
+}
+
+#[test]
+fn command_dragging_a_mark_moves_a_copy_and_leaves_the_original() {
+    let mut harness = harness();
+    draw_rectangle(&mut harness);
+    let (from, to) = (screen(&harness, 20.0, 55.0), screen(&harness, 60.0, 75.0));
+    command_drag(&mut harness, from, to);
+
+    let corners: Vec<Point> = shapes(&harness)
+        .iter()
+        .map(|shape| match shape {
+            Shape::Rect { rect, .. } => rect.min(),
+            other => panic!("expected rectangles, found {other:?}"),
+        })
+        .collect();
+    assert_eq!(corners.len(), 2);
+    assert_near(corners[0], Point::new(20.0, 20.0));
+    assert_near(corners[1], Point::new(60.0, 40.0));
 }

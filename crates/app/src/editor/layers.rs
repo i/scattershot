@@ -6,7 +6,7 @@ use super::layer_drag::LayerDrag;
 use super::text_entry::{EntryTarget, TextEntry};
 use super::{Editor, Selection};
 
-pub(super) const HINT: &str = "Drag to move or box-select · Shift to add · ⌘C/V to copy/paste · Double-click text to edit · Delete to remove";
+pub(super) const HINT: &str = "Drag to move or box-select · Shift to add · ⌘-drag or ⌘C/V to copy · Double-click text to edit · Delete to remove";
 
 pub(super) const OVERLAPPING_SELECTION: &str =
     "Cannot select layers that overlap: moving both would move some pixels twice.";

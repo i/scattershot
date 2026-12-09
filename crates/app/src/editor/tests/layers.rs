@@ -5,7 +5,9 @@ use egui_kittest::kittest::Queryable as _;
 use scattershot_core::{Layer, LayerId, LayerKind, Point, Rect};
 
 use super::super::tool::Tool;
-use super::{Editor, Selection, click, drag, harness_with_layers as harness, screen, type_text};
+use super::{
+    Editor, Selection, click, command_drag, drag, harness_with_layers as harness, screen, type_text,
+};
 
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
     Rect::from_corners(Point::new(left, top), Point::new(right, bottom))
@@ -863,4 +865,50 @@ fn one_click_on_another_layer_finishes_retyping_and_selects_it() {
     let edit = harness.state().document.edit(LayerId(0)).cloned();
     assert_eq!(edit.and_then(|edit| edit.text).as_deref(), Some("New"));
     assert_eq!(harness.state().selected_layer(), Some(LayerId(1)));
+}
+
+#[test]
+fn command_dragging_a_layer_moves_a_copy_and_leaves_the_original() {
+    let mut harness = harness(vec![region()]);
+    let (from, to) = (screen(&harness, 80.0, 60.0), screen(&harness, 120.0, 80.0));
+    command_drag(&mut harness, from, to);
+
+    let document = &harness.state().document;
+    let [copy] = document.copies() else {
+        panic!("expected one copy, found {:?}", document.copies());
+    };
+    let copy = copy.id;
+    assert_eq!(
+        document.edit(copy).unwrap().target,
+        rect(80.0, 50.0, 160.0, 110.0)
+    );
+    assert!(document.edit(LayerId(0)).is_none());
+    assert_eq!(harness.state().selected_layers(), &[copy]);
+
+    command_key(&mut harness, Key::Z);
+    assert!(harness.state().document.copies().is_empty());
+}
+
+#[test]
+fn command_dragging_a_selection_copies_every_selected_layer() {
+    let mut harness = harness(sibling_layers());
+    select_siblings(&mut harness);
+    let (from, to) = (screen(&harness, 80.0, 60.0), screen(&harness, 80.0, 120.0));
+    command_drag(&mut harness, from, to);
+
+    let document = &harness.state().document;
+    let targets: Vec<_> = document
+        .copies()
+        .iter()
+        .map(|copy| document.edit(copy.id).unwrap().target)
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            rect(40.0, 90.0, 120.0, 150.0),
+            rect(200.0, 90.0, 280.0, 150.0)
+        ]
+    );
+    assert!(document.edits().count() == 2);
+    assert_eq!(harness.state().selected_layers(), &[LayerId(2), LayerId(3)]);
 }

@@ -9,6 +9,9 @@ pub(super) struct LayerDrag {
     press: Point,
     kind: DragKind,
     guides: Option<Box<DragGuides>>,
+    /// The dragged layers are copies this drag made. Command, held to make
+    /// them, does not also turn snapping off.
+    copies: bool,
 }
 
 #[derive(Debug)]
@@ -50,7 +53,20 @@ impl LayerDrag {
                 bounds,
             },
             guides: None,
+            copies: false,
         }
+    }
+
+    /// Like `move_layers`, for copies the drag has just made.
+    pub(super) fn move_copies(press: Point, layers: impl Iterator<Item = (LayerId, Rect)>) -> Self {
+        Self {
+            copies: true,
+            ..Self::move_layers(press, layers)
+        }
+    }
+
+    pub(super) fn moves_copies(&self) -> bool {
+        self.copies
     }
 
     pub(super) fn resize(press: Point, id: LayerId, original: Rect, corner: usize) -> Self {
@@ -62,6 +78,7 @@ impl LayerDrag {
                 corner,
             },
             guides: None,
+            copies: false,
         }
     }
 
