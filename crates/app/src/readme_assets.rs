@@ -9,8 +9,8 @@ use egui::{
     vec2,
 };
 use egui_kittest::{Harness, kittest::Queryable as _};
-use image::{Rgb, RgbImage, RgbaImage};
-use scattershot_core::{Color, LayerKind, Point, Rect, Size, Style};
+use image::RgbaImage;
+use scattershot_core::{LayerKind, Point, Rect, Size, Spec};
 
 use crate::capture::{Capture, DisplayCapture, WindowFrame};
 use crate::crop::{Crop, CropOutcome};
@@ -20,17 +20,9 @@ use crate::{capture_session, export};
 
 const SCALE: f32 = 2.0;
 const HARNESS_MARGIN: f32 = 8.0;
-const PLAYER_SIZE: [u32; 2] = [752, 418];
-const DESKTOP_SIZE: [u32; 2] = [960, 560];
-const PLAYER_ORIGIN: [u32; 2] = [52, 104];
-const MOVE_START: [f32; 2] = [238.0, 141.0];
-const MOVE_END: [f32; 2] = [514.0, 141.0];
-const INK: Rgb<u8> = Rgb([34, 42, 58]);
-const MUTED: Rgb<u8> = Rgb([83, 97, 124]);
-const WHITE: Rgb<u8> = Rgb([255, 255, 255]);
-const PAPER: Rgb<u8> = Rgb([249, 250, 253]);
-const SIDEBAR: Rgb<u8> = Rgb([235, 239, 248]);
-const ACCENT: Rgb<u8> = Rgb([72, 65, 191]);
+const LAPTOP_SCREEN: Vec2 = vec2(1512.0, 982.0);
+const MOVE_START: [f32; 2] = [176.0, 68.0];
+const MOVE_END: [f32; 2] = [176.0, 452.0];
 
 // The inherent method takes precedence when egui_kittest/wgpu is enabled.
 // Keep the ignored tests compilable without making wgpu a default test dependency.
@@ -50,7 +42,8 @@ impl<State> RenderWithoutWgpu for Harness<'_, State> {
 #[ignore = "regenerate with tools/readme-assets.sh"]
 fn capture() {
     let display = desktop();
-    let mut harness = builder(points(DESKTOP_SIZE) + Vec2::splat(2.0 * HARNESS_MARGIN))
+    let [width, height] = [display.image.width, display.image.height];
+    let mut harness = builder(points([width, height]) + Vec2::splat(2.0 * HARNESS_MARGIN))
         .build_ui_state(
             |ui, crop: &mut Crop| {
                 CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
@@ -67,12 +60,13 @@ fn capture() {
     wait_for_detection(&mut harness, |crop| !crop.detected_layers(&ctx).is_empty());
 
     let mut frames = Animation::new("capture");
-    let window = crop_pos([286.0, 245.0]);
-    harness.hover_at(crop_pos([38.0, 77.0]));
+    let start = crop_pos([38.0, 73.0]);
+    let window = crop_pos([174.0, 221.0]);
+    harness.hover_at(start);
     harness.run();
     frames.take(&mut harness, 550);
     for step in 1..=6 {
-        harness.hover_at(crop_pos([38.0, 77.0]).lerp(window, step as f32 / 6.0));
+        harness.hover_at(start.lerp(window, step as f32 / 6.0));
         harness.run();
         frames.take(&mut harness, 55);
     }
@@ -81,19 +75,22 @@ fn capture() {
     frames.take(&mut harness, 800);
     harness.event(Event::MouseWheel {
         unit: MouseWheelUnit::Line,
-        delta: vec2(0.0, -3.0),
+        delta: vec2(0.0, -1.0),
         source: MouseWheelSource::Unknown,
         phase: TouchPhase::Move,
         modifiers: Modifiers::NONE,
     });
     harness.run();
     let region = crop_highlight(&harness);
-    assert!(whole_window.contains_rect(region) && region.area() < whole_window.area() / 2.0);
+    assert!(
+        whole_window.contains_rect(region) && (55.0..70.0).contains(&region.width()),
+        "scroll should narrow {whole_window:?} to Quick Create, got {region:?}"
+    );
     frames.take(&mut harness, 950);
 
     key(&mut harness, Key::Space);
-    let start = crop_pos([233.0, 202.0]);
-    let end = crop_pos([768.0, 455.0]);
+    let start = crop_pos([231.0, 219.0]);
+    let end = crop_pos([759.0, 462.0]);
     harness.hover_at(start);
     harness.run();
     frames.take(&mut harness, 260);
@@ -160,14 +157,14 @@ fn paint_crop_cursor(ui: &Ui) {
 #[ignore = "regenerate with tools/readme-assets.sh"]
 fn r#move() {
     let mut frames = Animation::new("move");
-    move_button(&mut editor(false), Some(&mut frames));
+    move_button(&mut editor("dashboard"), Some(&mut frames));
     frames.finish();
 }
 
 #[test]
 #[ignore = "regenerate with tools/readme-assets.sh"]
 fn marks() {
-    let mut harness = editor(false);
+    let mut harness = editor("login");
     let mut frames = Animation::new("marks");
     frames.take(&mut harness, 450);
 
@@ -175,16 +172,16 @@ fn marks() {
     draw(
         &mut harness,
         &mut frames,
-        [514.0, 177.0],
-        [345.0, 145.0],
+        [353.0, 299.0],
+        [485.0, 329.0],
         230,
     );
 
     key(&mut harness, Key::T);
     harness.get_by_label("L").click();
     harness.run();
-    click(&mut harness, [514.0, 158.0]);
-    for word in ["More", " bass", " please"] {
+    click(&mut harness, [241.0, 278.0]);
+    for word in ["Too", " faint"] {
         harness.event(Event::Text(word.into()));
         harness.run();
         frames.take(&mut harness, 155);
@@ -196,24 +193,20 @@ fn marks() {
     draw(
         &mut harness,
         &mut frames,
-        [389.0, 228.0],
-        [533.0, 324.0],
+        [45.0, 613.0],
+        [681.0, 697.0],
         230,
     );
 
     key(&mut harness, Key::D);
     let scribble = [
-        [605.0, 329.0],
-        [615.0, 341.0],
-        [625.0, 347.0],
-        [634.0, 333.0],
-        [645.0, 324.0],
-        [654.0, 338.0],
-        [665.0, 342.0],
-        [673.0, 328.0],
-        [687.0, 318.0],
-        [702.0, 327.0],
-        [714.0, 320.0],
+        [434.0, 767.0],
+        [450.0, 764.0],
+        [468.0, 767.0],
+        [487.0, 764.0],
+        [505.0, 766.0],
+        [521.0, 763.0],
+        [531.0, 765.0],
     ]
     .map(|point| editor_pos(&harness, point));
     let start = scribble[0];
@@ -236,21 +229,75 @@ fn marks() {
 #[test]
 #[ignore = "regenerate with tools/readme-assets.sh"]
 fn guides() {
-    let mut harness = editor(true);
-    let mut frames = Animation::new("guides");
-    frames.take(&mut harness, 600);
-
-    let start = editor_pos(&harness, [365.0, 227.0]);
-    let end = editor_pos(&harness, [418.0, 242.0]);
-    harness.hover_at(start);
+    let mut harness = editor("login");
+    // Start with a wider gap on the right so spacing competes with neither
+    // the form's centre line nor the button's original x coordinate.
+    let right_start = editor_pos(&harness, [625.0, 639.0]);
+    let right_end = editor_pos(&harness, [655.0, 639.0]);
+    animate_drag(&mut harness, None, right_start, right_end, 0);
+    harness.drop_at(right_end);
     harness.run();
-    frames.take(&mut harness, 380);
-    animate_drag(&mut harness, Some(&mut frames), start, end, 1550);
-    let gap_labels = harness.output().shapes.iter().filter(
-        |clipped| matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "92"),
+    key(&mut harness, Key::Escape);
+    let spec = Spec::new(harness.state().export_parts().1);
+    let [right] = &spec.changes[..] else {
+        panic!("expected one right-hand button move: {spec:?}");
+    };
+    let right_shift = right.after.unwrap().x - right.layer.region.x;
+    assert!(
+        right_shift > 20,
+        "right-hand button did not move far enough: {spec:?}"
     );
-    let spec = scattershot_core::Spec::new(harness.state().export_parts().1);
-    assert_eq!(gap_labels.count(), 2, "missing spacing guides: {spec:?}");
+
+    let mut frames = Animation::new("guides");
+    frames.take(&mut harness, 450);
+
+    let start = [286.0, 639.0];
+    draw(&mut harness, &mut frames, start, [334.0, 553.0], 260);
+    let spec = Spec::new(harness.state().export_parts().1);
+    let change = spec
+        .changes
+        .iter()
+        .find(|change| change.layer.region.x < 400)
+        .unwrap_or_else(|| panic!("expected the centre button to move: {spec:?}"));
+    let source = change.layer.region;
+    assert!(
+        source.width > 150 && source.height > 40,
+        "wrong button: {spec:?}"
+    );
+    let offset = change.after.unwrap();
+    let lifted = editor_pos(
+        &harness,
+        [
+            start[0] + (offset.x - source.x) as f32,
+            start[1] + (offset.y - source.y) as f32,
+        ],
+    );
+    let end = editor_pos(
+        &harness,
+        [start[0] + (right_shift / 2) as f32 + 1.0, start[1] - 2.0],
+    );
+    animate_drag(&mut harness, Some(&mut frames), lifted, end, 120);
+    // Releasing Command here lets the new spacing candidate take over from
+    // the alignment line that was held while the pointer was above the row.
+    harness.event(Event::ModifiersChanged(Modifiers::COMMAND));
+    harness.run();
+    harness.event(Event::ModifiersChanged(Modifiers::NONE));
+    harness.run();
+    frames.take(&mut harness, 1430);
+    let labels: Vec<_> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => text.galley.text().parse::<u32>().ok(),
+            _ => None,
+        })
+        .collect();
+    let snapped = Spec::new(harness.state().export_parts().1);
+    assert!(
+        matches!(labels[..], [a, b] if a.abs_diff(b) <= 1),
+        "missing equal gaps: {labels:?}; {snapped:?}"
+    );
     harness.drop_at(end);
     harness.run();
     key(&mut harness, Key::Escape);
@@ -261,7 +308,7 @@ fn guides() {
 #[test]
 #[ignore = "regenerate with tools/readme-assets.sh"]
 fn output() {
-    let mut harness = editor(false);
+    let mut harness = editor("dashboard");
     move_button(&mut harness, None);
     let (image, document) = harness.state().export_parts();
     let root = asset_dir();
@@ -291,13 +338,12 @@ fn move_button(harness: &mut Harness<'_, Editor>, mut frames: Option<&mut Animat
     if let Some(frames) = frames {
         frames.take(harness, 1550);
     }
-    let document = harness.state().export_parts().1;
-    let spec = scattershot_core::Spec::new(document);
+    let spec = Spec::new(harness.state().export_parts().1);
     let [change] = &spec.changes[..] else {
-        panic!("expected one button move, got {:?}", spec.changes);
+        panic!("expected one button move: {spec:?}");
     };
-    assert!(change.layer.region.width >= 100 && change.layer.region.width <= 120);
-    assert!(change.after.expect("button moved").x > 480);
+    assert!(change.layer.region.width > 140, "wrong button: {spec:?}");
+    assert!(change.after.expect("button moved").y > 410);
 }
 
 fn builder<State>(size: Vec2) -> egui_kittest::HarnessBuilder<State> {
@@ -311,16 +357,14 @@ fn builder<State>(size: Vec2) -> egui_kittest::HarnessBuilder<State> {
         .with_os(egui::os::OperatingSystem::Mac)
 }
 
-fn editor(uneven_cards: bool) -> Harness<'static, Editor> {
-    let image = screenshot("Loop Room", player(uneven_cards));
+fn editor(name: &str) -> Harness<'static, Editor> {
+    let image = load(name);
+    let image_px = vec2(image.width as f32, image.height as f32);
+    let (size, _, _) = capture_session::editor_window_size(image_px, SCALE, LAPTOP_SCREEN);
     let editor = Editor::new(image, asset_dir());
-    let width = 480.0;
-    let height = points(PLAYER_SIZE).y
-        + 2.0 * crate::editor::FIT_MARGIN
-        + crate::editor::initial_chrome_height(width);
-    let editor_size = vec2(width, height);
-    let mut harness =
-        builder(editor_size).build_ui_state(|ui, editor: &mut Editor| editor.ui(ui), editor);
+    // The harness wraps the editor UI in an 8-point margin on every side.
+    let mut harness = builder(size + Vec2::splat(2.0 * HARNESS_MARGIN))
+        .build_ui_state(|ui, editor: &mut Editor| editor.ui(ui), editor);
     wait_for_detection(&mut harness, |editor| {
         editor
             .export_parts()
@@ -337,7 +381,7 @@ fn wait_for_detection<State>(harness: &mut Harness<'_, State>, ready: impl Fn(&m
     while !ready(harness.state_mut()) {
         assert!(
             Instant::now() < deadline,
-            "synthetic layer detection did not finish"
+            "demo layer detection did not finish"
         );
         thread::sleep(Duration::from_millis(5));
         harness.run();
@@ -444,189 +488,36 @@ impl Animation {
 }
 
 fn desktop() -> DisplayCapture {
-    let [width, height] = DESKTOP_SIZE;
-    let mut desktop = RgbImage::from_fn(width, height, |x, y| {
-        let glow = (2 * x + y) * 60 / (2 * width + height);
-        Rgb([24 + glow as u8, 34 + glow as u8, 68 + glow as u8])
-    });
-    fill(&mut desktop, [0, 0, width, 38], Rgb([29, 37, 66]));
-    text(
-        &mut desktop,
-        [24, 2],
-        "Loop Room     File     Edit     View",
-        19.0,
-        WHITE,
-    );
-    text(&mut desktop, [811, 2], "9:41 AM", 19.0, WHITE);
-
-    fill(&mut desktop, [475, 56, 451, 384], Rgb([23, 29, 50]));
-    fill(&mut desktop, [464, 48, 448, 378], Rgb([234, 246, 246]));
-    fill(&mut desktop, [464, 48, 448, 44], Rgb([201, 231, 231]));
-    traffic_lights(&mut desktop, [479, 65]);
-    text(&mut desktop, [543, 54], "Library", 20.0, INK);
-    for y in [110, 192, 274] {
-        fill(&mut desktop, [822, y, 70, 62], Rgb([174, 215, 218]));
-    }
-
-    let [x, y] = PLAYER_ORIGIN;
-    let [player_width, player_height] = PLAYER_SIZE;
-    fill(
-        &mut desktop,
-        [x + 9, y + 10, player_width, player_height],
-        Rgb([23, 29, 50]),
-    );
-    image::imageops::overlay(&mut desktop, &player(false), i64::from(x), i64::from(y));
-    let size = points(DESKTOP_SIZE);
+    let image = load("desktop");
+    let size = points([image.width, image.height]);
     DisplayCapture {
         origin: Point::default(),
         size: Size::new(size.x, size.y),
         scale: SCALE,
-        image: screenshot("Desktop", desktop),
-        windows: vec![
-            WindowFrame {
-                rect: rect(x, y, player_width, player_height),
-                app: "Loop Room".into(),
-                title: "Loop Room".into(),
-            },
-            WindowFrame {
-                rect: rect(464, 48, 448, 378),
-                app: "Library".into(),
-                title: "Library".into(),
-            },
-        ],
+        image,
+        windows: fs::read_to_string(asset_dir().join("windows.txt"))
+            .unwrap()
+            .lines()
+            .map(window)
+            .collect(),
     }
 }
 
-fn player(uneven_cards: bool) -> RgbImage {
-    let [width, height] = PLAYER_SIZE;
-    let mut image = RgbImage::from_pixel(width, height, PAPER);
-    fill(&mut image, [0, 0, 172, height], SIDEBAR);
-    traffic_lights(&mut image, [20, 20]);
-    text(&mut image, [18, 49], "Loop Room", 23.0, INK);
-    text(&mut image, [20, 105], "WORKSPACE", 15.0, MUTED);
-    fill(&mut image, [14, 139, 144, 42], Rgb([217, 221, 249]));
-    text(&mut image, [26, 142], "Discover", 21.0, ACCENT);
-    text(&mut image, [26, 193], "My library", 21.0, INK);
-    text(&mut image, [26, 235], "Playlists", 21.0, INK);
-    text(&mut image, [21, 368], "DEMO STUDIO", 15.0, MUTED);
-
-    text(&mut image, [201, 24], "Late Night Mix", 39.0, INK);
-    text(
-        &mut image,
-        [203, 79],
-        "Small beats for big ideas.",
-        21.0,
-        MUTED,
-    );
-    fill(&mut image, [224, 118, 112, 48], ACCENT);
-    text(&mut image, [242, 125], "Play mix", 20.0, WHITE);
-    text(&mut image, [201, 185], "Up next", 23.0, INK);
-
-    let (middle_x, middle_y) = if uneven_cards { (360, 220) } else { (400, 236) };
-    card(&mut image, [200, 236], "Moss FM", Rgb([188, 231, 213]));
-    card(
-        &mut image,
-        [middle_x, middle_y],
-        "Soft Static",
-        Rgb([229, 208, 247]),
-    );
-    let right_x = if uneven_cards { 624 } else { 600 };
-    card(
-        &mut image,
-        [right_x, 236],
-        "Blue Hour",
-        Rgb([194, 218, 251]),
-    );
-    fill(&mut image, [200, 369, 520, 3], Rgb([214, 222, 238]));
-    fill(&mut image, [200, 369, 139, 3], ACCENT);
-    text(&mut image, [200, 379], "0:48", 17.0, MUTED);
-    text(&mut image, [681, 379], "3:12", 17.0, MUTED);
-    image
-}
-
-fn traffic_lights(image: &mut RgbImage, [x, y]: [u32; 2]) {
-    for (index, color) in [[247, 115, 111], [236, 177, 75], [83, 184, 137]]
-        .into_iter()
-        .enumerate()
-    {
-        let center = x + index as u32 * 18;
-        for dy in -5i32..=5 {
-            for dx in -5i32..=5 {
-                if dx * dx + dy * dy <= 28 {
-                    image.put_pixel(
-                        center.saturating_add_signed(dx),
-                        y.saturating_add_signed(dy),
-                        Rgb(color),
-                    );
-                }
-            }
-        }
+fn window(bounds: &str) -> WindowFrame {
+    let bounds: Vec<f32> = bounds
+        .split_whitespace()
+        .map(|value| value.parse().unwrap())
+        .collect();
+    let [x, y, width, height] = bounds[..] else {
+        panic!("invalid demo window bounds: {bounds:?}");
+    };
+    WindowFrame {
+        rect: Rect::from_origin_size(Point::new(x, y), Size::new(width, height)),
+        app: "Browser".into(),
+        title: String::new(),
     }
 }
 
-fn card(image: &mut RgbImage, [x, y]: [u32; 2], title: &str, color: Rgb<u8>) {
-    fill(image, [x, y, 120, 80], color);
-    for (index, height) in [9, 18, 13, 23, 15, 10, 17, 8].into_iter().enumerate() {
-        fill(
-            image,
-            [x + 13 + index as u32 * 7, y + 40 - height, 4, height],
-            INK,
-        );
-    }
-    text(image, [x + 9, y + 43], title, 19.0, INK);
-}
-
-fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
-    Rect::from_origin_size(
-        Point::new(x as f32, y as f32),
-        Size::new(width as f32, height as f32),
-    )
-}
-
-fn fill(image: &mut RgbImage, [x, y, width, height]: [u32; 4], color: Rgb<u8>) {
-    for row in y..y + height {
-        for column in x..x + width {
-            image.put_pixel(column, row, color);
-        }
-    }
-}
-
-fn text(image: &mut RgbImage, [x, y]: [u32; 2], value: &str, px: f32, ink: Rgb<u8>) {
-    let sprite = scattershot_render::text_label(
-        value,
-        &Style {
-            color: Color::BLACK,
-            size: px / 6.0,
-        },
-    )
-    .unwrap();
-    let inset = (px * 0.4) as u32;
-    for (index, pixel) in sprite.data().as_chunks::<4>().0.iter().enumerate() {
-        // Black Inter is composited onto a white backdrop. In premultiplied
-        // RGBA, alpha minus red recovers the ink coverage without the backdrop.
-        let coverage = u16::from(pixel[3] - pixel[0]);
-        if coverage == 0 {
-            continue;
-        }
-        let column = x + index as u32 % sprite.width() - inset;
-        let row = y + index as u32 / sprite.width();
-        let output = image.get_pixel_mut(column, row);
-        for (channel, ink) in output.0.iter_mut().zip(ink.0) {
-            *channel = ((u16::from(*channel) * (255 - coverage) + u16::from(ink) * coverage + 127)
-                / 255) as u8;
-        }
-    }
-}
-
-fn screenshot(name: &str, image: RgbImage) -> Screenshot {
-    let (width, height) = image.dimensions();
-    let rgba = image::DynamicImage::ImageRgb8(image)
-        .into_rgba8()
-        .into_raw();
-    Screenshot {
-        name: name.into(),
-        width,
-        height,
-        rgba,
-    }
+fn load(name: &str) -> Screenshot {
+    Screenshot::load(&asset_dir().join(format!("{name}.png"))).unwrap()
 }

@@ -17,6 +17,7 @@ mkdir -p target
 frames=$(mktemp -d "$PWD/target/readme-assets.XXXXXX")
 trap 'rm -rf "$frames"' EXIT
 export SCATTERSHOT_README_FRAMES="$frames"
+python3 tools/readme-assets.py prepare "$frames" "$PWD"
 
 set -- cargo test --release -p scattershot --features egui_kittest/wgpu readme_assets -- --ignored --test-threads=1
 lock=/tmp/scattershot-agent-cargo.lock
@@ -34,4 +35,4 @@ with open(sys.argv[1], "a") as lock:
     raise SystemExit(subprocess.call(sys.argv[2:]))
 PY
 fi
-python3 tools/readme-assets.py "$frames" "$PWD"
+python3 tools/readme-assets.py assemble "$frames" "$PWD"

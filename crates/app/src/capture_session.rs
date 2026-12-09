@@ -75,7 +75,11 @@ struct EditorScreen {
     scale: f32,
 }
 
-fn editor_window_size(image_px: Vec2, scale: f32, visible_size: Vec2) -> (Vec2, Vec2, f32) {
+pub(crate) fn editor_window_size(
+    image_px: Vec2,
+    scale: f32,
+    visible_size: Vec2,
+) -> (Vec2, Vec2, f32) {
     let limit = (visible_size * 0.9).floor();
     let minimum = vec2(editor::minimum_width(limit.x), 240.0_f32.min(limit.y));
     let chrome = vec2(0.0, editor::initial_chrome_height(minimum.x));

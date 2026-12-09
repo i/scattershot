@@ -6,38 +6,48 @@ Draw on a screenshot. Show your coding agent what to fix. No more “the thing b
 
 ## HOW TO GET IT
 
-Mac only for now. Install Rust, then run this from the repo:
+Mac only for now. The Homebrew tap is private: you need access to the repo and an SSH key on GitHub.
 
 ```sh
-cargo build --release -p scattershot
-target/release/scattershot daemon
+brew tap i/tap git@github.com:i/homebrew-tap.git
+brew install --HEAD i/tap/scattershot
+brew services start scattershot   # runs the daemon now and at every login
 ```
 
-Mac says no? Give your terminal **Screen Recording** permission in **System Settings → Privacy & Security**. Restart the terminal and run the daemon again.
+The first time you press **⌘⇧2**, macOS asks for Screen Recording permission for `scattershot`. Grant it in **System Settings → Privacy & Security → Screen Recording**, then run `brew services restart scattershot`.
 
-Got PNG already? `target/release/scattershot edit your.png`
+To update:
+
+```sh
+brew upgrade --fetch-HEAD scattershot
+brew services restart scattershot
+```
+
+Don't want it at login? Run `scattershot daemon` in a terminal instead. Give the terminal Screen Recording permission.
+
+Already have a PNG? Run `scattershot edit shot.png`.
 
 ## HOW TO USE IT
 
 Press **⌘⇧2**. The screen freezes. Drag a box around the part you want. Or press **Space**, point at a window, scroll to a smaller bit, and click.
 
-![Frozen desktop: highlight a window, scroll to a smaller region, then drag a crop with a size readout.](docs/readme/capture.webp)
+![Two windows on a desktop. The capture overlay highlights the dashboard, narrows to Quick Create, then draws a crop box with a size readout.](docs/readme/capture.webp)
 
 Grab a button and move it. The old spot fills in. Drag a corner to resize, hit **Delete** to remove a layer, or press **Return** to retype text.
 
-![A detected Play mix button is selected and dragged to the right; its old spot blends into the background.](docs/readme/move.webp)
+![The dashboard’s Quick Create button moves down the sidebar. Its old spot fills in.](docs/readme/move.webp)
 
 An arrow says “this.” A note says why. A box says “here.” A scribble says “grrr.”
 
-![The editor draws an arrow, types More bass please, outlines a card, and scribbles under another.](docs/readme/marks.webp)
+![On a login page, an arrow and a “Too faint” note point to the password-reset link. A box surrounds the social sign-in buttons, and a scribble underlines Sign up.](docs/readme/marks.webp)
 
 Pink lines line things up and make the gaps match. Hold **⌘** to make the guides go away.
 
-![A card snaps into a row between its neighbours; magenta alignment lines and equal-distance labels appear.](docs/readme/guides.webp)
+![The middle social sign-in button snaps back into the row. Pink guides show the alignment and the matching gaps.](docs/readme/guides.webp)
 
 ## KEYS
 
-| Key | Do thing |
+| Key | What it does |
 | --- | --- |
 | `L` / `V` | Grab layer / pick mark |
 | `T` / `A` / `D` | Text / arrow / draw |
@@ -55,11 +65,17 @@ Press **⌘↵** for the before, the after, and the words. Paste into your agent
 
 <!-- demo-prompt:start -->
 ```text
-UI feedback from Scattershot on the attached before/after screenshot. Coordinates are pixels in the 752x418 original screenshot, in both halves; marks are drawn on the after half.
+UI feedback from Scattershot on the attached before/after screenshot. Coordinates are pixels in the 780x509 original screenshot, in both halves; marks are drawn on the after half.
 
 Make the UI match the after image. Changes, lettered as on the image:
-A. Region at (224, 118) 112x48: move 264px right and 2px up.
+A. Region at (13, 54) 184x28: move 2px right and 384px down.
 ```
 <!-- demo-prompt:end -->
 
-Need fresh demos? `tools/readme-assets.sh`. Need Mac, Python, and Pillow with WebP.
+## HACK ON IT
+
+From the repo, run `cargo run -p scattershot -- daemon`.
+
+To regenerate the demos, run `tools/readme-assets.sh` on a Mac with Python and Pillow with WebP support.
+
+Demo screens: shadcn/ui (MIT). Wallpaper: NASA.
