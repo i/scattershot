@@ -83,7 +83,8 @@ impl Editor {
             );
         }
         if select {
-            self.paint_layer_selection(painter, view, layer_hover);
+            let additive = ctx.input(|input| input.modifiers.shift);
+            self.paint_layer_selection(painter, view, layer_hover, additive);
             if self.smart_guides
                 && let Some(ActiveGesture::Layer(drag)) = &self.gesture
             {
@@ -101,8 +102,15 @@ impl Editor {
         }
     }
 
-    fn paint_layer_selection(&self, painter: &Painter, view: View, hover: Option<Point>) {
-        let selected = self.selected_layers();
+    fn paint_layer_selection(
+        &self,
+        painter: &Painter,
+        view: View,
+        hover: Option<Point>,
+        additive: bool,
+    ) {
+        let preview = self.marquee_preview(additive);
+        let selected = preview.as_deref().unwrap_or(self.selected_layers());
         if let Some(id) = hover.and_then(|point| layers::hit(&self.document, point))
             && !selected.contains(&id)
         {
@@ -123,7 +131,10 @@ impl Editor {
                 layers::visible_rect(&self.document, layer).expect("the selected layer is visible");
             let bounds = view.rect_to_screen(rect);
             group_bounds = group_bounds.union(bounds);
-            let handles = (selected.len() == 1 && self.document.is_editable(id)).then_some(rect);
+            // Handles mean "drag to resize", which a box still being drawn
+            // does not offer yet.
+            let resizable = selected.len() == 1 && preview.is_none();
+            let handles = (resizable && self.document.is_editable(id)).then_some(rect);
             paint_selection(
                 painter,
                 bounds,

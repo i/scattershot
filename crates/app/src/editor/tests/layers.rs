@@ -169,6 +169,29 @@ fn marquee_started_outside_a_container_selects_the_container_it_crosses() {
 }
 
 #[test]
+fn a_box_shows_what_it_selects_before_it_is_released() {
+    let mut harness = harness(marquee_layers());
+    let start = screen(&harness, 40.0, 40.0);
+    let end = screen(&harness, 120.0, 85.0);
+    harness.hover_at(start);
+    harness.drag_at(start);
+    harness.run();
+    harness.hover_at(end);
+    harness.run();
+
+    assert_eq!(
+        harness.state().marquee_preview(false),
+        Some(vec![LayerId(1), LayerId(2)])
+    );
+    assert!(harness.state().selection.is_none());
+
+    harness.drop_at(end);
+    harness.run();
+    assert_eq!(harness.state().marquee_preview(false), None);
+    assert_eq!(harness.state().selected_layers(), &[LayerId(1), LayerId(2)]);
+}
+
+#[test]
 fn shift_marquee_adds_layers_to_the_current_selection() {
     let mut harness = harness(marquee_layers());
     click(&mut harness, 255.0, 60.0);

@@ -116,22 +116,39 @@ impl Editor {
         Some(ActiveGesture::Layer(LayerDrag::move_layers(press, rects)))
     }
 
-    /// Selects every editable layer the box touches, outermost first, apart
-    /// from the containers the drag started in: dragging inside a card picks
-    /// its contents, not the card.
+    /// What the box being dragged would select if released now, or `None`
+    /// when no box is being dragged. The canvas draws it as the selection.
+    pub(super) fn marquee_preview(&self, additive: bool) -> Option<Vec<LayerId>> {
+        let Some(ActiveGesture::Marquee { bounds, anchor }) = self.gesture else {
+            return None;
+        };
+        Some(self.marquee_selection(bounds, anchor, additive))
+    }
+
     pub(super) fn select_in_marquee(&mut self, bounds: Rect, anchor: Point, additive: bool) {
-        if !additive {
-            if let Some(Selection::Layers(ids)) = &mut self.selection {
-                ids.clear();
-            } else {
-                self.selection = None;
-            }
+        let ids = self.marquee_selection(bounds, anchor, additive);
+        if !ids.is_empty() {
+            self.selection = Some(Selection::Layers(ids));
+        } else if !additive {
+            self.selection = None;
         }
+    }
+
+    /// Every editable layer the box touches, outermost first, apart from the
+    /// containers the drag started in: dragging inside a card picks its
+    /// contents, not the card. With `additive`, they follow the current
+    /// selection. A layer sharing pixels with one already picked is skipped.
+    fn marquee_selection(&self, bounds: Rect, anchor: Point, additive: bool) -> Vec<LayerId> {
+        let mut ids = if additive {
+            self.selected_layers().to_vec()
+        } else {
+            Vec::new()
+        };
         let mut candidates: Vec<_> = self
             .document
             .all_layers()
             .filter(|layer| {
-                !self.selected_layers().contains(&layer.id)
+                !ids.contains(&layer.id)
                     && visible_rect(&self.document, layer)
                         .is_some_and(|rect| bounds.overlaps(rect) && !rect.contains(anchor))
                     && self.document.is_editable(layer.id)
@@ -143,11 +160,11 @@ impl Editor {
             area_b.total_cmp(area_a).then_with(|| a.0.cmp(&b.0))
         });
         for (id, _) in candidates {
-            self.add_selected_layer(id);
+            if !ids.iter().any(|&other| self.document.overlaps(other, id)) {
+                ids.push(id);
+            }
         }
-        if matches!(&self.selection, Some(Selection::Layers(ids)) if ids.is_empty()) {
-            self.selection = None;
-        }
+        ids
     }
 
     pub(super) fn remove_layers(&mut self) {
