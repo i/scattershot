@@ -128,3 +128,9 @@ Run it from the repo with `cargo run -p scattershot -- daemon`.
 - Make a release: see [docs/RELEASING.md](docs/RELEASING.md).
 
 Demo screens: shadcn/ui (MIT). Wallpaper: NASA.
+
+## License
+
+Scattershot is licensed under either of [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your option. The bundled Inter font uses the [SIL Open Font License](crates/render/fonts/Inter-LICENSE.txt).
+
+Unless you say otherwise, anything you contribute is licensed the same way, with no extra terms.
