@@ -54,6 +54,12 @@ pub enum Command {
         #[arg(long, conflicts_with = "check")]
         template: bool,
     },
+
+    /// Recognize text in a PNG on stdin and print the lines as JSON. The editor
+    /// runs this in a child process so Vision's memory goes away with it.
+    #[cfg(target_os = "macos")]
+    #[command(name = crate::ocr::COMMAND, hide = true)]
+    RecognizeText,
 }
 
 #[cfg(test)]

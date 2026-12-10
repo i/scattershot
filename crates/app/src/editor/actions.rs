@@ -143,7 +143,7 @@ impl Editor {
 
     fn save_output(&mut self, annotated: &Pixmap) -> std::io::Result<()> {
         let saved = export::save(annotated, &self.document, &self.save.directory)?;
-        self.output(annotated, &saved.prompt, Some(&saved.directory));
+        self.output(annotated, &saved.prompt, Some(&saved.image));
         Ok(())
     }
 
@@ -152,28 +152,25 @@ impl Editor {
         self.output(annotated, &prompt, None);
     }
 
-    fn output(&mut self, annotated: &Pixmap, prompt: &str, directory: Option<&Path>) {
+    fn output(&mut self, annotated: &Pixmap, prompt: &str, image: Option<&Path>) {
         // Launchers read stdout without needing clipboard access or saved files.
         let stdout_result = writeln!(std::io::stdout().lock(), "{prompt}");
         let clipboard_result = self.copy_to_clipboard(annotated, prompt);
-        self.status = match (directory, clipboard_result) {
+        self.status = match (image, clipboard_result) {
             (None, Ok(())) if COPIES_PROMPT => "Copied the annotated image and the prompt.".into(),
             (None, Ok(())) => "Copied the annotated image.".into(),
             (None, Err(error)) => format!("Could not copy: {error}."),
-            (Some(directory), Ok(())) if COPIES_PROMPT => {
+            (Some(image), Ok(())) if COPIES_PROMPT => {
                 format!(
                     "Saved to {}, and copied the image and prompt.",
-                    directory.display()
+                    image.display()
                 )
             }
-            (Some(directory), Ok(())) => {
-                format!("Saved to {}, and copied the image.", directory.display())
+            (Some(image), Ok(())) => {
+                format!("Saved to {}, and copied the image.", image.display())
             }
-            (Some(directory), Err(error)) => {
-                format!(
-                    "Saved to {}, but could not copy: {error}.",
-                    directory.display()
-                )
+            (Some(image), Err(error)) => {
+                format!("Saved to {}, but could not copy: {error}.", image.display())
             }
         };
         match stdout_result {

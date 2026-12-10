@@ -252,6 +252,11 @@ impl Daemon {
                         wake(&ctx);
                     });
                 }
+                Action::OpenScreenshots => {
+                    if let Err(error) = menu_bar::open_screenshots(self.session.save_directory()) {
+                        eprintln!("scattershot: {error}");
+                    }
+                }
                 Action::Settings => {
                     if let Err(error) = menu_bar::open_settings(&self.config_path) {
                         eprintln!("scattershot: {error}");

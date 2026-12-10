@@ -1,13 +1,15 @@
 use std::fmt;
 
 #[cfg(target_os = "macos")]
+mod helper;
+#[cfg(target_os = "macos")]
 mod macos;
 
 #[cfg(not(target_os = "macos"))]
 mod other;
 
 #[cfg(target_os = "macos")]
-pub use macos::recognize_text;
+pub use helper::{COMMAND, recognize_text, serve};
 
 #[cfg(not(target_os = "macos"))]
 pub use other::recognize_text;

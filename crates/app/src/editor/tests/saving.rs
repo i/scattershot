@@ -27,7 +27,7 @@ impl Drop for Fixture {
 }
 
 #[test]
-fn copying_with_auto_save_writes_the_files_and_copies_the_saved_prompt() {
+fn copying_with_auto_save_writes_one_png_and_copies_the_prompt() {
     let fixture = Fixture::new("auto-save");
     let output = fixture.output();
     let mut settings = EditorSettings::for_test(output.clone());
@@ -37,20 +37,18 @@ fn copying_with_auto_save_writes_the_files_and_copies_the_saved_prompt() {
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
     harness.run();
 
-    let directory = fs::read_dir(output)
+    let entries: Vec<_> = fs::read_dir(&output)
         .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    assert!(directory.join("annotated.png").is_file());
-    let prompt = fs::read_to_string(directory.join("prompt.md")).unwrap();
-    assert_eq!(
-        harness.state().copied_prompt.as_deref(),
-        Some(prompt.as_str())
-    );
-    let canonical = directory.canonicalize().unwrap();
-    assert!(prompt.contains(canonical.join("annotated.png").to_str().unwrap()));
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    let [image] = entries.as_slice() else {
+        panic!("expected one PNG directly in {output:?}, got {entries:?}");
+    };
+    assert_eq!(image.extension().unwrap(), "png");
+    assert!(image.is_file());
+    let prompt = harness.state().copied_prompt.as_deref().unwrap();
+    let canonical = image.canonicalize().unwrap();
+    assert!(prompt.contains(canonical.to_str().unwrap()));
     assert!(harness.state().status.contains(canonical.to_str().unwrap()));
 }
 

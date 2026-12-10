@@ -36,6 +36,8 @@ fn main() -> ExitCode {
         Command::Edit { image, out } => edit(&image, out),
         Command::Capture { out } => report(editor_settings(out).and_then(capture_session::run)),
         Command::Daemon { hotkey, out } => report(daemon::run(hotkey, out)),
+        #[cfg(target_os = "macos")]
+        Command::RecognizeText => report(ocr::serve()),
         Command::Config {
             path,
             check,

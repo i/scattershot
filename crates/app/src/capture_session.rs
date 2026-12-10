@@ -224,6 +224,11 @@ impl Session {
         self.settings = settings;
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn save_directory(&self) -> &std::path::Path {
+        &self.settings.save.directory
+    }
+
     pub(crate) fn start(
         &mut self,
         grab: impl FnOnce() -> Result<Capture, CaptureError>,
@@ -349,7 +354,7 @@ fn copy(screenshot: &Screenshot, save: &SaveSettings) -> Result<(), String> {
         .then(|| export::save(&annotated, &document, &save.directory));
     let prompt = match saved {
         Some(Ok(saved)) => {
-            eprintln!("scattershot: Saved to {}", saved.directory.display());
+            eprintln!("scattershot: Saved to {}", saved.image.display());
             saved.prompt
         }
         Some(Err(error)) => {
