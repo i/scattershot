@@ -8,15 +8,23 @@ use super::{CaptureDisplay, platform};
 use crate::capture::Capture;
 use crate::crop::{Crop, CropOutcome};
 
+/// How long after the overlay becomes key its cursor keeps being set. Under a
+/// still pointer the window server puts back the previous app's cursor once,
+/// about 20 ms after the overlay first sets its own; a later set sticks.
+const CURSOR_SETTLE: Duration = Duration::from_millis(250);
+const CURSOR_REAPPLY: Duration = Duration::from_millis(50);
+
 pub(super) struct Overlay {
     crop: Crop,
     displays: Vec<DisplayWindow>,
     activated: bool,
     needs_focus: bool,
     focus_deadline: Option<Instant>,
-    /// The cursor last set directly. AppKit applies an app's cursor only
-    /// when the mouse moves, so a still pointer would keep the arrow.
+    /// The cursor last set directly, and until when it is set again every
+    /// frame. AppKit applies an app's cursor only when the mouse moves, so a
+    /// still pointer would otherwise keep the arrow.
     applied_cursor: Option<CursorIcon>,
+    cursor_settle_until: Option<Instant>,
 }
 
 struct DisplayWindow {
@@ -53,6 +61,7 @@ impl Overlay {
             needs_focus: true,
             focus_deadline: None,
             applied_cursor: None,
+            cursor_settle_until: None,
         }
     }
 
@@ -71,6 +80,7 @@ impl Overlay {
     pub(super) fn raise(&mut self) {
         self.needs_focus = true;
         self.applied_cursor = None;
+        self.cursor_settle_until = None;
     }
 
     pub(super) fn ui(&mut self, ui: &mut Ui) -> Option<(CropOutcome, CaptureDisplay)> {
@@ -113,10 +123,18 @@ impl Overlay {
         let focused = !self.needs_focus && self.focus_deadline.is_none() && !first_paint;
         if let Some(cursor) = cursor
             && focused
-            && self.applied_cursor != Some(cursor)
         {
-            platform::set_cursor(cursor);
-            self.applied_cursor = Some(cursor);
+            let settling = *self
+                .cursor_settle_until
+                .get_or_insert_with(|| Instant::now() + CURSOR_SETTLE)
+                > Instant::now();
+            if settling || self.applied_cursor != Some(cursor) {
+                platform::set_cursor(cursor);
+                self.applied_cursor = Some(cursor);
+            }
+            if settling {
+                ui.ctx().request_repaint_after(CURSOR_REAPPLY);
+            }
         }
         None
     }
