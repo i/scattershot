@@ -8,16 +8,33 @@ Recompose your screenshots. Move stuff, edit text. Mark it up with labels and ar
 
 Needs macOS 14 or newer.
 
+### Homebrew
+
 ```sh
 brew install --cask i/tap/scattershot
-open -a Scattershot
 ```
 
-`open -a Scattershot` starts Scattershot. It runs in the background, with an icon in the menu bar, and it starts again by itself every time you log in.
+To update:
 
-To turn that off, click the menu bar icon and uncheck **Open at Login**. Check it again to turn it back on. The same switch is in **System Settings → General → Login Items**.
+```sh
+brew update && brew upgrade --cask scattershot
+```
 
-If you quit Scattershot, start it again with `open -a Scattershot` or from Applications.
+### From source
+
+Needs [Rust](https://rustup.rs) and the Xcode Command Line Tools. The first build installs the Rust version the repo pins.
+
+```sh
+git clone https://github.com/i/scattershot
+cd scattershot
+cargo install --locked --path crates/app
+```
+
+This installs the `scattershot` command, not the app. Start it with `scattershot daemon` and leave that terminal open. It doesn't start at login, and macOS asks for Screen Recording permission for your terminal instead of for Scattershot.
+
+## Usage
+
+Start Scattershot with `open -a Scattershot`. It runs in the background, with an icon in the menu bar, and starts again by itself every time you log in. To stop that, click the menu bar icon and uncheck **Open at Login**. If you quit Scattershot, open it again from Applications.
 
 The first time, macOS asks to let Scattershot record the screen:
 
@@ -27,13 +44,7 @@ The first time, macOS asks to let Scattershot record the screen:
 
 You only do this once. Updates keep the permission.
 
-To update:
-
-```sh
-brew update && brew upgrade --cask scattershot
-```
-
-## Usage
+### Taking a screenshot
 
 1. Press **⌘⇧2**. The screen freezes.
 2. Drag a box around the part you want. To take a whole window, press **Space** and click the window. Scroll to pick a smaller part of it.
