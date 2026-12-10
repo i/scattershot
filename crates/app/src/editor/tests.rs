@@ -761,3 +761,19 @@ fn command_dragging_a_mark_moves_a_copy_and_leaves_the_original() {
     assert_near(corners[0], Point::new(20.0, 20.0));
     assert_near(corners[1], Point::new(60.0, 40.0));
 }
+
+#[test]
+fn an_empty_text_mark_shows_its_placeholder_on_one_line() {
+    let mut harness = harness();
+    harness.key_press(Key::T);
+    harness.run();
+    click(&mut harness, 60.0, 60.0);
+
+    let field = harness
+        .get_by(|node| node.role() == egui::accesskit::Role::MultilineTextInput)
+        .rect();
+    assert!(
+        field.width() > field.height(),
+        "{field:?} is wide enough for the placeholder"
+    );
+}

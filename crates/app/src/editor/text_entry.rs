@@ -129,22 +129,33 @@ impl TextEntry {
             }
             ui.painter().layout_job(job)
         };
-        let text_width = unwrapped(ui, &self.buffer, f32::INFINITY).size().x;
+        let hint = match self.target {
+            EntryTarget::Mark(_) => "Text",
+            EntryTarget::Layer(_) => "Replacement text",
+        };
+        // egui wraps a multiline field's placeholder to the field's width, so
+        // an empty field must be wide enough to hold it on one line.
+        let field_width = if self.buffer.is_empty() {
+            ui.painter()
+                .layout_no_wrap(hint.to_owned(), font.clone(), Color32::TRANSPARENT)
+                .size()
+                .x
+        } else {
+            unwrapped(ui, &self.buffer, f32::INFINITY).size().x
+        };
         let field = match self.target {
             EntryTarget::Mark(_) => TextEdit::multiline(&mut self.buffer)
-                .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
-                .hint_text("Text"),
-            EntryTarget::Layer(_) => {
-                TextEdit::singleline(&mut self.buffer).hint_text("Replacement text")
-            }
+                .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter)),
+            EntryTarget::Layer(_) => TextEdit::singleline(&mut self.buffer),
         }
+        .hint_text(hint)
         .id(edit_id)
         .font(font.clone())
         .layouter(&mut unwrapped)
         .frame(Frame::NONE)
         .margin(Margin::ZERO)
         .desired_rows(1)
-        .desired_width(text_width + 2.0)
+        .desired_width(field_width + 2.0)
         .clip_text(false);
 
         let response = Area::new(Id::unique("text-entry-area"))
