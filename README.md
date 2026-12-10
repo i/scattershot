@@ -6,7 +6,7 @@
 
 <p align="center">Recompose your screenshots. Move stuff, edit text. Mark it up with labels and arrows. Then paste the before and after, with a list of every change, into your coding agent.</p>
 
-![The capture overlay takes a dashboard window with one card missing. In the editor, ⌘-dragging the Active Accounts card drops a copy in the gap, lined up by pink guides. The copy's title, number and subtitle are retyped, and an arrow with the note "Add this here" points at it.](docs/readme/demo.webp)
+![A box dragged around a dashboard window with one card missing captures it. In the editor, ⌘-dragging the Active Accounts card drops a copy in the gap, lined up by pink guides. The copy's title, number and subtitle are retyped, and an arrow with the note "Add this here" points at it.](docs/readme/demo.webp)
 
 ## Installation
 

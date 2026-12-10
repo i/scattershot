@@ -46,8 +46,8 @@ impl<State> RenderWithoutWgpu for Harness<'_, State> {
     }
 }
 
-/// One take through the features: capture a window, ⌘-drag a card into the
-/// gap with the guides, retype the copy, and point at it with a note.
+/// One take through the features: drag a box around a window, ⌘-drag a card
+/// into the gap with the guides, retype the copy, and point at it with a note.
 #[test]
 #[ignore = "regenerate with tools/readme-assets.sh"]
 fn demo() {
@@ -72,7 +72,10 @@ fn demo() {
     frames.finish();
 }
 
+/// Drags a box from the dashboard window's top-left corner to its bottom-right
+/// one. The crop snaps to the window, so the editor's image is the whole window.
 fn capture_window(display: DisplayCapture, frames: &mut Animation) -> Screenshot {
+    let dashboard = display.windows[0].rect;
     let mut harness = builder(points([display.image.width, display.image.height])).build_ui_state(
         |ui, crop: &mut Crop| {
             CentralPanel::default()
@@ -88,25 +91,20 @@ fn capture_window(display: DisplayCapture, frames: &mut Animation) -> Screenshot
     wait_for_detection(&mut harness, |crop| !crop.detected_layers(&ctx).is_empty());
 
     frames.scene = "capture";
-    let start = crop_pos([700.0, 140.0]);
-    harness.hover_at(start);
+    harness.hover_at(crop_pos([700.0, 140.0]));
     harness.run();
-    frames.take(&mut harness, 900);
-    key(&mut harness, Key::Space);
-    frames.take(&mut harness, 350);
-    glide(&mut harness, frames, crop_pos([560.0, 520.0]), 900);
-    harness.drag_at(
-        harness
-            .ctx
-            .input(|input| input.pointer.hover_pos())
-            .unwrap(),
-    );
+    frames.take(&mut harness, 700);
+    let [top_left, bottom_right] =
+        [dashboard.min(), dashboard.max()].map(|corner| crop_pos([corner.x, corner.y]));
+    glide(&mut harness, frames, top_left, 400);
+    harness.drag_at(top_left);
     harness.run();
-    harness.drop_at(crop_pos([560.0, 520.0]));
+    glide(&mut harness, frames, bottom_right, 700);
+    harness.drop_at(bottom_right);
     harness.run();
     match harness.state_mut().take_outcome() {
         Some(CropOutcome::Edit(window)) => window,
-        _ => panic!("expected the click to edit the window"),
+        _ => panic!("expected the drag to edit the dashboard window"),
     }
 }
 
