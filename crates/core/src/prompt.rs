@@ -245,16 +245,20 @@ mod tests {
         };
 
         let markdown = prompt_markdown(&spec, Some(&saved));
+        let annotated = Path::new("/tmp/export").join("annotated.png");
 
         assert_eq!(
             markdown,
-            "UI feedback from Scattershot. Coordinates are pixels in the 1440x900 screenshot.\n\
-             \n\
-             - Annotated: /tmp/export/annotated.png\n\
-             \n\
-             Written on the image:\n\
-             - At (5, 6): too much padding\n\
-             \x20\x20on both sides\n"
+            format!(
+                "UI feedback from Scattershot. Coordinates are pixels in the 1440x900 screenshot.\n\
+                 \n\
+                 - Annotated: {}\n\
+                 \n\
+                 Written on the image:\n\
+                 - At (5, 6): too much padding\n\
+                 \x20\x20on both sides\n",
+                annotated.display(),
+            )
         );
     }
 
@@ -440,12 +444,14 @@ mod tests {
             directory: Path::new("/tmp/export"),
             annotated: "annotated.png",
         };
+        let annotated = Path::new("/tmp/export").join("annotated.png");
         assert!(
-            prompt_markdown(&spec, Some(&saved)).starts_with(
+            prompt_markdown(&spec, Some(&saved)).starts_with(&format!(
                 "UI feedback from Scattershot. Coordinates are pixels in the 800x600 original screenshot, in both halves; marks are drawn on the after half.\n\
                  \n\
-                 - Annotated: /tmp/export/annotated.png\n",
-            )
+                 - Annotated: {}\n",
+                annotated.display(),
+            ))
         );
     }
 
