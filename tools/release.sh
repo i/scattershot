@@ -81,7 +81,6 @@ git tag -a "$tag" -m "Scattershot ${tag}"
 git push -q origin main "$tag"
 gh release create "$tag" "$work/$archive" --repo "$repo" --title "Scattershot ${tag}" \
   --notes "Scattershot.app, universal (Apple silicon and Intel). Install with \`brew install --cask i/tap/scattershot\`."
-asset_id="$(gh api "repos/${repo}/releases/tags/${tag}" --jq ".assets[] | select(.name == \"${archive}\") | .id")"
 
 gh repo clone "$tap" "$work/tap" -- -q
 cask="$work/tap/Casks/scattershot.rb"
@@ -91,13 +90,7 @@ cask "scattershot" do
   version "${version}"
   sha256 "${sha}"
 
-  # The repository is private, so the release asset is fetched through the
-  # GitHub API with the installing user's token.
-  url "https://api.github.com/repos/${repo}/releases/assets/${asset_id}",
-      header: [
-        "Accept: application/octet-stream",
-        "Authorization: Bearer #{ENV.fetch("HOMEBREW_GITHUB_API_TOKEN", "")}",
-      ]
+  url "https://github.com/${repo}/releases/download/v#{version}/Scattershot-#{version}.zip"
   name "Scattershot"
   desc "Screenshot annotator that turns UI touch-ups into instructions for coding agents"
   homepage "https://github.com/${repo}"

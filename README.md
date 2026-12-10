@@ -9,7 +9,6 @@ Recompose your screenshots. Move stuff, edit text. Mark it up with labels and ar
 Needs macOS 14 or newer.
 
 ```sh
-brew tap i/tap git@github.com:i/homebrew-tap.git
 brew install --cask i/tap/scattershot
 open -a Scattershot
 ```
