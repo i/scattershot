@@ -138,6 +138,11 @@ impl Editor {
     }
 
     pub fn ui(&mut self, ui: &mut Ui) {
+        if shortcuts::close_pressed(ui) {
+            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+
         let select_hint = (self.tool == Tool::Select).then(|| self.select_hint());
         if let Some(status) = self.detection.poll(
             ui.ctx(),

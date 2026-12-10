@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use egui::{Key, Modifiers};
+use egui::{Event, Key, Modifiers, ViewportCommand, ViewportId, ViewportInfo};
 
-use super::{EditorSettings, harness_with_settings};
+use super::{EditorSettings, click, harness_with_settings, type_text};
 
 struct Fixture(PathBuf);
 
@@ -24,6 +24,54 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn command_w_closes_only_the_editor_without_saving_or_copying() {
+    let fixture = Fixture::new("close-without-saving");
+    let output = fixture.output();
+    let mut settings = EditorSettings::for_test(output.clone());
+    settings.save.auto = true;
+    let mut harness = harness_with_settings(Vec::new(), None, settings);
+    harness.state_mut().copied_prompt = Some(String::new());
+    harness.key_press(Key::T);
+    harness.run();
+    click(&mut harness, 100.0, 80.0);
+    type_text(&mut harness, "Discard this note");
+    assert!(harness.state().text_entry.is_some());
+
+    let ctx = harness.ctx.clone();
+    let child = ViewportId::from_hash_of("captured editor");
+    for id in [ViewportId::ROOT, child] {
+        let mut input = harness.input().clone();
+        input.viewport_id = id;
+        if id == child {
+            input.viewports.insert(
+                child,
+                ViewportInfo {
+                    parent: Some(ViewportId::ROOT),
+                    ..Default::default()
+                },
+            );
+        }
+        input.events.push(Event::Key {
+            key: Key::W,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        });
+        let frame = ctx.run_ui(input, |ui| harness.state_mut().ui(ui));
+        let mut closed = frame
+            .viewport_output
+            .iter()
+            .filter(|(_, viewport)| viewport.commands.contains(&ViewportCommand::Close))
+            .map(|(id, _)| *id);
+        assert_eq!(closed.next(), Some(id));
+        assert_eq!(closed.next(), None);
+    }
+    assert!(!output.exists());
+    assert_eq!(harness.state().copied_prompt.as_deref(), Some(""));
 }
 
 #[test]

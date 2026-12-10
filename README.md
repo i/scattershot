@@ -97,6 +97,7 @@ Draw arrows, text, boxes, ovals, and scribbles to point at things. They go on th
 | `⌘Z` / `⌘⇧Z` | Undo / redo |
 | `⌘↵` | Copy the picture and the list of changes |
 | `⌘S` | Save the picture and the list of changes to a folder |
+| `⌘W` | Close the editor window without saving |
 
 ## Settings
 

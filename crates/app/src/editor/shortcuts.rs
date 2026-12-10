@@ -20,6 +20,23 @@ pub(crate) fn is_reserved_shortcut(key: Key) -> bool {
     )
 }
 
+pub(super) fn close_pressed(ui: &Ui) -> bool {
+    ui.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                Event::Key {
+                    key: Key::W,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if modifiers.matches_exact(Modifiers::COMMAND)
+            )
+        })
+    })
+}
+
 /// Runs before any widget sees the frame's keys, so Copy and Save can finish
 /// an open text entry and Cmd+Enter is not handled by the text widget.
 pub(super) fn handle(editor: &mut Editor, ui: &Ui) {
