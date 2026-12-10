@@ -95,7 +95,7 @@ cask "scattershot" do
 
   url "https://github.com/${repo}/releases/download/v#{version}/Scattershot-#{version}.zip"
   name "Scattershot"
-  desc "Screenshot annotator that turns UI touch-ups into instructions for coding agents"
+  desc "Screenshot editor for moving, retyping and marking up what is in the picture"
   homepage "https://github.com/${repo}"
 
   depends_on macos: :sonoma

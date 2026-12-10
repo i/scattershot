@@ -7,7 +7,7 @@ version = "0.2.19"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT OR Apache-2.0"
-description = "Edit a screenshot into the UI you want and hand the before, after and changes to a coding agent"
+description = "Edit a screenshot into the UI you want, then copy the before, after and a list of every change"
 repository = "https://github.com/i/scattershot"
 
 [workspace.dependencies]

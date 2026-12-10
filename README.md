@@ -4,7 +4,7 @@
 
 <h1 align="center">Scattershot</h1>
 
-<p align="center">Recompose your screenshots. Move stuff, edit text. Mark it up with labels and arrows. Then paste the before and after, with a list of every change, into your coding agent.</p>
+<p align="center">Recompose your screenshots. Move stuff, edit text. Mark it up with labels and arrows. Then copy the before and after, with a list of every change.</p>
 
 ![A box dragged around a dashboard window with one card missing captures it. In the editor, ⌘-dragging the Active Accounts card drops a copy in the gap, lined up by pink guides. The copy's title, number and subtitle are retyped, and an arrow with the note "Add this here" points at it.](docs/readme/demo.webp)
 
@@ -53,7 +53,7 @@ You only do this once. Updates keep the permission.
 1. Press **⌘⇧2**. The screen freezes.
 2. Drag a box around the part you want. To take a whole window, press **Space** and click the window. Scroll to pick a smaller part of it.
 3. The editor opens. Change the screenshot until it looks the way you want.
-4. Press **⌘↵**. The picture and the text for your agent are copied. Paste them into your agent.
+4. Press **⌘↵**. The before-and-after picture and a written list of the changes are copied. Paste them wherever you need them.
 
 Already have a PNG? Run `scattershot edit shot.png`.
 
@@ -95,8 +95,8 @@ Draw arrows, text, boxes, ovals, and scribbles to point at things. They go on th
 | `⌘`-drag | Drag a copy |
 | `⌘C` / `⌘V` | Copy / paste picked layers |
 | `⌘Z` / `⌘⇧Z` | Undo / redo |
-| `⌘↵` | Copy the picture and text for your agent |
-| `⌘S` | Save the picture and text to a folder |
+| `⌘↵` | Copy the picture and the list of changes |
+| `⌘S` | Save the picture and the list of changes to a folder |
 
 ## Settings
 

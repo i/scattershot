@@ -4,7 +4,7 @@ use clap::{Parser, Subcommand};
 use global_hotkey::hotkey::HotKey;
 
 #[derive(Parser)]
-#[command(version, about = "Annotate screenshots for coding agents")]
+#[command(version, about = "Move, retype and mark up what is in a screenshot")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -12,7 +12,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Open a PNG in the editor. Copy and Save print the agent prompt to stdout.
+    /// Open a PNG in the editor. Copy and Save print the list of changes to stdout.
     Edit {
         /// The screenshot to annotate.
         image: PathBuf,
