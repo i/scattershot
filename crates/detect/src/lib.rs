@@ -58,7 +58,7 @@ pub fn detect_layers(width: u32, height: u32, rgba: &[u8], text: &[TextLine]) ->
         });
         let mut outlines: Vec<_> = outlines
             .chain(surfaces::surfaces(width, rgba))
-            .chain(surfaces::bordered(width, &edges))
+            .chain(surfaces::bordered(width, rgba))
             .filter(|bounds| {
                 bounds.width() >= MIN_REGION_SIDE
                     && bounds.height() >= MIN_REGION_SIDE

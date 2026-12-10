@@ -292,3 +292,30 @@ fn a_soft_shadowed_card_with_round_corners_is_a_layer() {
     let layers = detect_layers(card.width(), card.height(), card.as_raw(), &[]);
     find(&layers, [24, 20, 944, 388]);
 }
+
+/// The same card after a half-pixel resample, as when a browser scales an
+/// image of it or a capture lands between device pixels. Its faint border
+/// spreads over two rows and columns at half the contrast.
+#[test]
+fn a_card_whose_faint_border_was_resampled_is_still_a_layer() {
+    let card = image::load_from_memory(include_bytes!("../tests/fixtures/stat-card.png"))
+        .unwrap()
+        .into_rgba8();
+    let (width, height) = card.dimensions();
+    let resampled = image::RgbaImage::from_fn(width - 1, height - 1, |x, y| {
+        let mut sum = [0u32; 4];
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            for (total, channel) in sum.iter_mut().zip(card.get_pixel(x + dx, y + dy).0) {
+                *total += u32::from(channel);
+            }
+        }
+        image::Rgba(sum.map(|total| ((total + 2) / 4) as u8))
+    });
+    let layers = detect_layers(
+        resampled.width(),
+        resampled.height(),
+        resampled.as_raw(),
+        &[],
+    );
+    find(&layers, [24, 20, 944, 388]);
+}

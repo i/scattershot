@@ -28,9 +28,20 @@ const BORDER_REACH: Reach = Reach {
     same: BORDER_CLEARANCE + 1,
 };
 
-/// How far from a border its sides must be clear of other edges: past a
-/// 2-pixel border and the edge where it meets its fill.
+/// How far from a border the flat areas on either side are measured: past a
+/// 2-pixel border, or a 1-pixel one a resample spread over two pixels.
 const BORDER_CLEARANCE: usize = 3;
+
+/// How much a border must stand out from the area on each side of it, and
+/// from at least one of them. Card borders are faint, and a half-pixel
+/// resample halves what is left of them.
+const STROKE_SIDE_CONTRAST: u8 = 3;
+
+const STROKE_CONTRAST: u8 = 10;
+
+/// How much the area on either side of a border may vary next to it, so a
+/// gradient or a soft shadow still counts as flat but texture does not.
+const STROKE_FLATNESS: u8 = 4;
 
 const HORIZONTAL_GAP: usize = 16;
 
@@ -91,32 +102,87 @@ pub(crate) fn surfaces(width: usize, rgba: &[u8]) -> Vec<Bounds> {
 }
 
 /// Cards drawn with a thin border, found from the straight sides of their
-/// edges. Where a soft shadow or anti-aliasing breaks a round corner's
+/// strokes. Where a soft shadow or anti-aliasing breaks a round corner's
 /// edges apart, tracing the outline cannot join the sides into one shape.
-pub(crate) fn bordered(width: usize, edges: &[u8]) -> Vec<Bounds> {
-    let rows: Vec<&[u8]> = edges.chunks_exact(width).collect();
+pub(crate) fn bordered(width: usize, rgba: &[u8]) -> Vec<Bounds> {
+    let pixels = rgba.as_chunks::<4>().0;
+    let rows: Vec<&[[u8; 4]]> = pixels.chunks_exact(width).collect();
+    let reach = BORDER_CLEARANCE + 1;
     let mut horizontal = Vec::new();
     let mut vertical = vec![Vec::new(); width];
-    // A border is a thin stroke: clear of edges a few pixels to either side,
-    // unlike texture, where every row and column is full of them.
-    for y in BORDER_CLEARANCE..rows.len().saturating_sub(BORDER_CLEARANCE) {
-        let [above, row, below] = [
-            rows[y - BORDER_CLEARANCE],
-            rows[y],
-            rows[y + BORDER_CLEARANCE],
-        ];
-        let is_border = |x: usize| row[x] & HORIZONTAL != 0 && above[x] == 0 && below[x] == 0;
+    for y in reach..rows.len().saturating_sub(reach) {
+        let is_border = |x: usize| {
+            is_stroke([
+                rows[y - reach][x],
+                rows[y - BORDER_CLEARANCE][x],
+                rows[y][x],
+                rows[y + BORDER_CLEARANCE][x],
+                rows[y + reach][x],
+            ])
+        };
         horizontal_lines(y, width, is_border, &mut horizontal);
-        for x in BORDER_CLEARANCE..width.saturating_sub(BORDER_CLEARANCE) {
-            if row[x] & VERTICAL != 0
-                && row[x - BORDER_CLEARANCE] == 0
-                && row[x + BORDER_CLEARANCE] == 0
-            {
+        let row = rows[y];
+        for x in reach..width.saturating_sub(reach) {
+            if is_stroke([
+                row[x - reach],
+                row[x - BORDER_CLEARANCE],
+                row[x],
+                row[x + BORDER_CLEARANCE],
+                row[x + reach],
+            ]) {
                 vertical[x].push(y);
             }
         }
     }
-    panels(&mut horizontal, &vertical, BORDER_REACH)
+    // A resampled border wobbles between two neighbouring columns, so each
+    // side is looked for in a band two columns wide, starting at its index.
+    let bands: Vec<Vec<usize>> = vertical
+        .windows(2)
+        .map(|pair| {
+            let mut rows = [pair[0].as_slice(), pair[1].as_slice()].concat();
+            rows.sort_unstable();
+            rows.dedup();
+            rows
+        })
+        .collect();
+    // A band is two columns wide, so a side found in one may start on the
+    // flat column beside the stroke. Each side keeps only the columns the
+    // stroke runs down, and the right one ends past its last.
+    let holds_stroke = |x: usize, bounds: &Bounds| {
+        let rows = &vertical[x];
+        let first = rows.partition_point(|&y| y < bounds.top);
+        rows.get(first).is_some_and(|&y| y <= bounds.bottom)
+    };
+    panels(&mut horizontal, &bands, BORDER_REACH)
+        .into_iter()
+        .map(|bounds| Bounds {
+            left: bounds.left + usize::from(!holds_stroke(bounds.left, &bounds)),
+            right: bounds.right + 1 + usize::from(holds_stroke(bounds.right + 1, &bounds)),
+            bottom: bounds.bottom + 1,
+            ..bounds
+        })
+        .collect()
+}
+
+/// Whether `center` lies on a thin stroke: darker or lighter than the flat
+/// areas on both sides of it, rather than a step from one to the other.
+fn is_stroke([far_before, before, center, after, far_after]: [[u8; 4]; 5]) -> bool {
+    // Most pixels lie in flat areas, so the check that rejects them runs first.
+    let from_before = color_difference(center, before);
+    if from_before < STROKE_SIDE_CONTRAST {
+        return false;
+    }
+    let from_after = color_difference(center, after);
+    if from_after < STROKE_SIDE_CONTRAST || from_before.max(from_after) < STROKE_CONTRAST {
+        return false;
+    }
+    let brightness = |pixel: [u8; 4]| pixel[..3].iter().map(|&c| i32::from(c)).sum::<i32>();
+    let toward_before = (brightness(center) - brightness(before)).signum();
+    let toward_after = (brightness(center) - brightness(after)).signum();
+    toward_before != 0
+        && toward_before == toward_after
+        && color_difference(far_before, before) <= STROKE_FLATNESS
+        && color_difference(after, far_after) <= STROKE_FLATNESS
 }
 
 fn fill_boundary(
@@ -183,8 +249,10 @@ fn panels(horizontal: &mut [Line], vertical: &[Vec<usize>], reach: Reach) -> Vec
             }
             // Rounded corners shorten each horizontal edge. The sides of the
             // card can sit farther out, but must cover most of its height.
-            let left = edge.start.min(other.start);
-            let right = edge.end.max(other.end);
+            // They are looked for from the shorter edge's ends: a shadow
+            // under a card can draw its bottom edge on past the corners.
+            let left = edge.start.max(other.start);
+            let right = edge.end.min(other.end);
             let Some(left) = side(
                 &vertical,
                 reach,
