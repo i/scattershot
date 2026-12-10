@@ -319,3 +319,31 @@ fn a_card_whose_faint_border_was_resampled_is_still_a_layer() {
     );
     find(&layers, [24, 20, 944, 388]);
 }
+
+/// A title bar cropped at both sides: a light strip under a dark one, ended
+/// by a thin rule, with window buttons in it. Its sides were cut off, so
+/// only its top and bottom show where it is.
+#[test]
+fn a_strip_crossing_the_whole_screenshot_holds_its_controls() {
+    let mut shot = Screenshot::new(300, 120, [255, 255, 255, 255]);
+    let strip = [0, 24, 300, 72];
+    shot.fill([0, 0, 300, 24], [75, 75, 75, 255]);
+    shot.fill([0, 24, 300, 70], [250, 250, 250, 255]);
+    shot.fill([0, 70, 300, 72], [230, 230, 230, 255]);
+    let buttons = [
+        ((210, 48), [224, 108, 96, 255]),
+        ((240, 48), [240, 196, 96, 255]),
+        ((270, 48), [120, 196, 96, 255]),
+    ];
+    for (center, color) in buttons {
+        shot.disc(center, 10, color);
+    }
+
+    let document = shot.detect(&[]);
+    let layers = document.layers();
+    let strip = find(layers, strip);
+    for ((x, y), _) in buttons {
+        let button = find(layers, [x - 10, y - 10, x + 10, y + 10]);
+        assert_eq!(button.parent, Some(strip.id));
+    }
+}

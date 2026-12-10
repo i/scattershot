@@ -56,9 +56,13 @@ pub fn detect_layers(width: u32, height: u32, rgba: &[u8], text: &[TextLine]) ->
                 || not_backdrop && enclosure::encloses(spans))
             .then_some(bounds)
         });
+        let fills = surfaces::surfaces(width, rgba);
+        let borders = surfaces::bordered(width, rgba);
+        let strips = surfaces::strips(width, fills.rules.into_iter().chain(borders.rules));
         let mut outlines: Vec<_> = outlines
-            .chain(surfaces::surfaces(width, rgba))
-            .chain(surfaces::bordered(width, rgba))
+            .chain(fills.panels)
+            .chain(borders.panels)
+            .chain(strips)
             .filter(|bounds| {
                 bounds.width() >= MIN_REGION_SIDE
                     && bounds.height() >= MIN_REGION_SIDE

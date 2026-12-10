@@ -377,3 +377,25 @@ fn a_copy_dragged_with_option_snaps_unless_command_is_also_held() {
         assert_eq!(document.edit(copy).unwrap().target.min().x, expected);
     }
 }
+
+#[test]
+fn a_selected_row_of_buttons_centers_in_its_strip() {
+    let mut harness = harness_with_layers(vec![
+        layer(0, None, rect(0.0, 40.0, 400.0, 100.0)),
+        layer(1, Some(0), rect(250.0, 50.0, 270.0, 70.0)),
+        layer(2, Some(0), rect(280.0, 50.0, 300.0, 70.0)),
+        layer(3, Some(0), rect(310.0, 50.0, 330.0, 70.0)),
+    ]);
+    drag_pixels(&mut harness, (240.0, 45.0), (340.0, 75.0));
+    assert_eq!(
+        harness.state().selected_layers(),
+        &[LayerId(1), LayerId(2), LayerId(3)]
+    );
+
+    drag_pixels(&mut harness, (260.0, 60.0), (260.0, 68.0));
+
+    for id in 1..=3 {
+        let target = harness.state().document.edit(LayerId(id)).unwrap().target;
+        assert_eq!(target.min().y, 60.0, "layer {id} is centered in the strip");
+    }
+}

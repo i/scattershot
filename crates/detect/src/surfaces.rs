@@ -67,12 +67,59 @@ struct Line {
     end: usize,
 }
 
-pub(crate) fn surfaces(width: usize, rgba: &[u8]) -> Vec<Bounds> {
+/// What a pass over the pixels found: panels, and the lines that cross the
+/// whole image, as the rows each one covers.
+#[derive(Default)]
+pub(crate) struct Found {
+    pub(crate) panels: Vec<Bounds>,
+    pub(crate) rules: Vec<Range<usize>>,
+}
+
+/// How far from the image's sides a line may stop and still cross it.
+const RULE_SLACK: usize = BORDER_CLEARANCE + 1;
+
+/// Strips between neighbouring lines that cross the whole image: a title
+/// bar or a toolbar whose sides the crop cut off. Each line belongs to the
+/// strip above it, so neighbouring strips share no pixels.
+pub(crate) fn strips(width: usize, rules: impl IntoIterator<Item = Range<usize>>) -> Vec<Bounds> {
+    let mut rules: Vec<_> = rules.into_iter().collect();
+    rules.sort_unstable_by_key(|rule| rule.start);
+    // A thick rule's rows, and the fill edges along it, make one line.
+    let mut merged: Vec<Range<usize>> = Vec::new();
+    for rule in rules {
+        match merged.last_mut() {
+            Some(last) if rule.start <= last.end + 1 => last.end = last.end.max(rule.end),
+            _ => merged.push(rule),
+        }
+    }
+    merged
+        .windows(2)
+        .filter(|pair| pair[1].start - pair[0].end >= MIN_SIDE)
+        .map(|pair| Bounds {
+            left: 0,
+            top: pair[0].end,
+            right: width,
+            bottom: pair[1].end,
+        })
+        .collect()
+}
+
+/// The rows `lines` cross the whole image on. A line `thickness` rows tall
+/// covers those rows; a fill edge lies between two rows and covers none.
+fn rules(lines: &[Line], width: usize, thickness: usize) -> Vec<Range<usize>> {
+    lines
+        .iter()
+        .filter(|line| line.start <= RULE_SLACK && line.end + RULE_SLACK >= width)
+        .map(|line| line.y..line.y + thickness)
+        .collect()
+}
+
+pub(crate) fn surfaces(width: usize, rgba: &[u8]) -> Found {
     let pixels = rgba.as_chunks::<4>().0;
     let rows = pixels.chunks_exact(width);
     let height = rows.len();
     if width < MIN_SIDE || height < MIN_SIDE {
-        return Vec::new();
+        return Found::default();
     }
 
     let mut horizontal = Vec::new();
@@ -98,13 +145,16 @@ pub(crate) fn surfaces(width: usize, rgba: &[u8]) -> Vec<Bounds> {
             }
         }
     }
-    panels(&mut horizontal, &vertical, FILL_REACH)
+    Found {
+        rules: rules(&horizontal, width, 0),
+        panels: panels(&mut horizontal, &vertical, FILL_REACH),
+    }
 }
 
 /// Cards drawn with a thin border, found from the straight sides of their
 /// strokes. Where a soft shadow or anti-aliasing breaks a round corner's
 /// edges apart, tracing the outline cannot join the sides into one shape.
-pub(crate) fn bordered(width: usize, rgba: &[u8]) -> Vec<Bounds> {
+pub(crate) fn bordered(width: usize, rgba: &[u8]) -> Found {
     let pixels = rgba.as_chunks::<4>().0;
     let rows: Vec<&[[u8; 4]]> = pixels.chunks_exact(width).collect();
     let reach = BORDER_CLEARANCE + 1;
@@ -153,7 +203,8 @@ pub(crate) fn bordered(width: usize, rgba: &[u8]) -> Vec<Bounds> {
         let first = rows.partition_point(|&y| y < bounds.top);
         rows.get(first).is_some_and(|&y| y <= bounds.bottom)
     };
-    panels(&mut horizontal, &bands, BORDER_REACH)
+    let rules = rules(&horizontal, width, 1);
+    let panels = panels(&mut horizontal, &bands, BORDER_REACH)
         .into_iter()
         .map(|bounds| Bounds {
             left: bounds.left + usize::from(!holds_stroke(bounds.left, &bounds)),
@@ -161,7 +212,8 @@ pub(crate) fn bordered(width: usize, rgba: &[u8]) -> Vec<Bounds> {
             bottom: bounds.bottom + 1,
             ..bounds
         })
-        .collect()
+        .collect();
+    Found { panels, rules }
 }
 
 /// Whether `center` lies on a thin stroke: darker or lighter than the flat
