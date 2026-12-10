@@ -45,16 +45,18 @@ These are rejected on sight:
 - Abstractions with one implementation and no second caller in sight.
 - Renaming or reformatting code you were not asked to change.
 
-## Required tooling
+## Tooling
 
-Check the prerequisites for a workflow before running it. If a required tool
-is missing or misconfigured, stop the affected step and say what failed, how to
-fix it, and what did not run. Never pass off a skipped or substituted check as
-verification.
+Check the prerequisites for a workflow before running it. If a tool a check
+needs is missing or misconfigured, stop the affected step and say what failed,
+how to fix it, and what did not run. Never pass off a skipped or substituted
+check as verification.
 
-- Local Rust builds go through [kache](https://github.com/kunobi-ninja/kache)
-  (`rustc-wrapper = "kache"` in `~/.cargo/config.toml`).
-- Use RTK for shell commands it can rewrite.
+Optional, used by the maintainer and safe to skip:
+
+- [kache](https://github.com/kunobi-ninja/kache) as the `rustc-wrapper`, to
+  share build artifacts between checkouts.
+- RTK for shell commands it can rewrite.
 
 ## Regressions
 
