@@ -137,7 +137,7 @@ Something not working? Look in `~/Library/Logs/Scattershot.log`.
 
 ## Development
 
-Run it from the repo with `cargo run -p scattershot -- daemon`.
+Run it from the repo with `cargo run --release -p scattershot -- daemon`. The tests build in release mode too, so this reuses their build.
 
 - Remake the demo: `tools/readme-assets.sh`. Needs Swift (Xcode Command Line Tools), Python, and Pillow with WebP support.
 - Redraw the app icon: `python3 tools/app-icon.py`. Needs Pillow.
