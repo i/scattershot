@@ -52,9 +52,29 @@ pub(crate) const TRANSPARENT: [f32; 4] = [0.0; 4];
 /// The Dock and app-switcher icon. eframe applies the root viewport's icon to
 /// the whole app, so outside the bundle it would otherwise show egui's logo.
 /// `tools/app-icon.py` draws it along with the bundle's `.icns`.
+///
+/// Inside `Scattershot.app` macOS already shows the bundle's `.icns`. Setting
+/// the icon again would make AppKit keep an 8 MB Dock-sized copy for the life
+/// of the daemon, so there it is empty, which eframe takes as "leave it".
 pub(crate) fn app_icon() -> Arc<IconData> {
+    if runs_from_app_bundle() {
+        return Arc::new(IconData::default());
+    }
     let png = include_bytes!("../assets/icon.png");
     Arc::new(eframe::icon_data::from_png_bytes(png).expect("the bundled icon is a PNG"))
+}
+
+/// Whether this executable sits in `Contents/MacOS` of a bundle that has an
+/// icon. `scattershot` run through the Homebrew symlink counts too, since it
+/// resolves to the binary inside the app.
+fn runs_from_app_bundle() -> bool {
+    std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .is_ok_and(|exe| {
+            exe.ancestors()
+                .nth(2)
+                .is_some_and(|contents| contents.join("Resources/AppIcon.icns").is_file())
+        })
 }
 
 pub(crate) fn options(activate_on_launch: bool) -> eframe::NativeOptions {
