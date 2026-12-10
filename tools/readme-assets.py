@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -19,8 +18,6 @@ DASHBOARD = "shadcn-dashboard-light.png"
 MISSING_CARD = (1566, 550, 2510, 950)
 DASHBOARD_VIEW = (0, 0, 2560, 1180)
 DASHBOARD_WIDTH = 1100
-PROMPT_START = "<!-- demo-prompt:start -->\n"
-PROMPT_END = "<!-- demo-prompt:end -->"
 
 
 def fit_width(image, width):
@@ -178,22 +175,10 @@ def assemble_demo(frames, output, sources, fonts):
     )
 
 
-def insert_prompt(readme_path, prompt_path):
-    readme = readme_path.read_text()
-    before, body = readme.split(PROMPT_START, 1)
-    _, after = body.split(PROMPT_END, 1)
-    prompt = prompt_path.read_text().rstrip("\n")
-    updated = f"{before}{PROMPT_START}```text\n{prompt}\n```\n{PROMPT_END}{after}"
-    if updated != readme:
-        readme_path.write_text(updated)
-
-
 def assemble(frames, repo, sources):
     output = repo / "docs" / "readme"
     fonts = repo / "crates" / "app" / "fonts"
     assemble_demo(frames, output / "demo.webp", sources, fonts)
-    shutil.copyfile(frames / "output.png", output / "output.png")
-    insert_prompt(repo / "README.md", frames / "prompt.txt")
 
 
 if __name__ == "__main__":

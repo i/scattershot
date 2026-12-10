@@ -9,11 +9,11 @@ use image::RgbaImage;
 use scattershot_core::{Document, LayerId, LayerKind, Point, Rect, Size, Spec};
 
 use crate::capture::{Capture, DisplayCapture, WindowFrame};
+use crate::capture_session;
 use crate::config::EditorSettings;
 use crate::crop::{Crop, CropOutcome};
 use crate::editor::Editor;
 use crate::screenshot::Screenshot;
-use crate::{capture_session, export};
 
 const SCALE: f32 = 2.0;
 const HARNESS_MARGIN: f32 = 8.0;
@@ -70,13 +70,6 @@ fn demo() {
     }
     point_at_copy(&mut harness, &mut frames);
     frames.finish();
-
-    let (image, document) = harness.state().export_parts();
-    let root = asset_dir();
-    export::render(image, document)
-        .save_png(root.join("output.png"))
-        .unwrap();
-    fs::write(root.join("prompt.txt"), export::copy_prompt(document)).unwrap();
 }
 
 fn capture_window(display: DisplayCapture, frames: &mut Animation) -> Screenshot {
