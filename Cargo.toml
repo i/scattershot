@@ -36,3 +36,6 @@ unsafe_code = "deny"
 # Decoding and drawing multi-megapixel screenshots is unusable without
 # optimized dependencies, even in a debug build of our own code.
 opt-level = 2
+# Nobody steps through dependencies in a debugger, and their debug info is
+# about a third of a debug build (2.2 GB without this line, 1.5 GB with it).
+debug = false

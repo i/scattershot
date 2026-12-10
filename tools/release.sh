@@ -51,8 +51,11 @@ fi
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+# The two cross-compiled targets are only needed for this bundle, so they
+# are built in the work directory instead of staying in target/ (2 GB).
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
-  cargo build -q --release --locked -p scattershot --target "$target"
+  CARGO_TARGET_DIR="$work/target" \
+    cargo build -q --release --locked -p scattershot --target "$target"
 done
 
 app="$work/Scattershot.app"
@@ -61,8 +64,8 @@ cp packaging/macos/AppIcon.icns "$app/Contents/Resources/"
 sed "s/@VERSION@/${version}/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 lipo -create -output "$app/Contents/MacOS/scattershot" \
-  target/aarch64-apple-darwin/release/scattershot \
-  target/x86_64-apple-darwin/release/scattershot
+  "$work/target/aarch64-apple-darwin/release/scattershot" \
+  "$work/target/x86_64-apple-darwin/release/scattershot"
 # Signing the bundle also signs its executable, which replaces the linker's
 # ad-hoc signature on the arm64 half.
 codesign --force --sign "$identity" "$app"
