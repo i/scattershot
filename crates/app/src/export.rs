@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::{self, BufWriter};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use scattershot_core::{Document, SavedFiles, Spec, prompt_markdown};
@@ -46,7 +46,7 @@ fn save_at(annotated: &Pixmap, document: &Document, root: &Path, stamp: &str) ->
             annotated: &name,
         };
         let prompt = prompt_markdown(&Spec::new(document), Some(&files));
-        if let Err(error) = write_png(&mut file, annotated, &prompt) {
+        if let Err(error) = write_png(BufWriter::new(&mut file), annotated, &prompt) {
             drop(file);
             let _ = fs::remove_file(&image);
             return Err(error);
@@ -56,9 +56,8 @@ fn save_at(annotated: &Pixmap, document: &Document, root: &Path, stamp: &str) ->
     unreachable!("the attempt counter is unbounded")
 }
 
-fn write_png(file: &mut File, annotated: &Pixmap, prompt: &str) -> io::Result<()> {
-    let mut encoder =
-        png::Encoder::new(BufWriter::new(file), annotated.width(), annotated.height());
+pub(crate) fn write_png(output: impl Write, annotated: &Pixmap, prompt: &str) -> io::Result<()> {
+    let mut encoder = png::Encoder::new(output, annotated.width(), annotated.height());
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.add_itxt_chunk("Description".into(), prompt.into())?;

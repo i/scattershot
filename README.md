@@ -119,7 +119,7 @@ To drag copies with **⌥** instead of **⌘**:
 copy_drag = "option"
 ```
 
-**⌘↵** does not write any files. **⌘S** saves a timestamped PNG directly in `~/Pictures/Scattershot`. The PNG's `Description` metadata contains the Markdown prompt, which is also copied as text on macOS. Choose **Open Screenshots** from the menu bar icon to open your save folder in Finder. To save every time you press **⌘↵** too:
+**⌘↵** does not write any files. **⌘S** saves a timestamped PNG directly in `~/Pictures/Scattershot`. The PNG's `Description` metadata contains the Markdown prompt. On macOS, copied PNGs also embed the prompt, and the clipboard offers it as plain text. Choose **Open Screenshots Folder…** from the menu bar icon to open your save folder in Finder. To save every time you press **⌘↵** too:
 
 ```toml
 [save]

@@ -42,7 +42,7 @@ impl MenuBar {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let capture = MenuItem::new("Capture", true, shortcut.map(accelerator));
-        let screenshots = MenuItem::new("Open Screenshots", true, None);
+        let screenshots = MenuItem::new("Open Screenshots Folder…", true, None);
         let settings = MenuItem::new("Settings…", true, None);
         let login = bundle::launched_as_app()
             .then(|| CheckMenuItem::new("Open at Login", true, bundle::starts_at_login(), None));

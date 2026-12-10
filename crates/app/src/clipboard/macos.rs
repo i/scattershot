@@ -8,6 +8,8 @@ use scattershot_render::Pixmap;
 
 use super::ClipboardError;
 
+use crate::export;
+
 pub struct SystemClipboard(Retained<NSPasteboard>);
 
 impl SystemClipboard {
@@ -25,8 +27,8 @@ fn write(
     annotated: &Pixmap,
     prompt: &str,
 ) -> Result<(), ClipboardError> {
-    let png = annotated
-        .encode_png()
+    let mut png = Vec::new();
+    export::write_png(&mut png, annotated, prompt)
         .map_err(|error| ClipboardError(format!("could not encode the annotated PNG: {error}")))?;
     let item = NSPasteboardItem::new();
     let (png_type, string_type) = pasteboard_types();
@@ -81,7 +83,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_one_item_with_png_and_prompt() {
+    fn writes_one_item_with_the_prompt_in_png_metadata_and_as_text() {
         autoreleasepool(|_| {
             let pasteboard = PrivatePasteboard(NSPasteboard::pasteboardWithUniqueName());
             let document = Document::new(17, 11);
@@ -93,10 +95,20 @@ mod tests {
             assert_eq!(items.count(), 1);
             let item = items.firstObject().unwrap();
             let (png_type, string_type) = pasteboard_types();
-            let png = item.dataForType(png_type).unwrap();
-            let decoded = Pixmap::decode_png(&png.to_vec()).unwrap();
+            let png = item.dataForType(png_type).unwrap().to_vec();
+            let decoded = Pixmap::decode_png(&png).unwrap();
             assert_eq!(decoded.width(), annotated.width());
             assert_eq!(decoded.height(), annotated.height());
+            let reader = png::Decoder::new(std::io::Cursor::new(&png))
+                .read_info()
+                .unwrap();
+            let description = reader
+                .info()
+                .utf8_text
+                .iter()
+                .find(|chunk| chunk.keyword == "Description")
+                .expect("clipboard PNG contains the prompt");
+            assert_eq!(description.get_text().unwrap(), prompt);
             assert_eq!(item.stringForType(string_type).unwrap().to_string(), prompt);
         });
     }
