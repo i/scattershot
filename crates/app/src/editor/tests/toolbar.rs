@@ -82,6 +82,9 @@ fn toolbar_tools_and_stroke_sizes_share_square_cells_with_inset_keys() {
         let cell = harness.get_by_label(label).rect();
         assert_eq!(cell.center().y, size_cell.center().y, "{label} is off-row");
     }
+
+    #[cfg(target_os = "macos")]
+    assert_eyedropper_beside_swatch(&harness);
     for tool in Tool::ALL {
         harness.get_by_label(tool.label()).click();
         harness.run();
@@ -222,6 +225,47 @@ fn toolbar_picker_remembers_the_chosen_color_and_a_recent_swatch_restyles_the_ma
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn eyedropper_restyles_the_selected_mark_once_and_cancel_leaves_it_alone() {
+    let mut harness = harness();
+    harness.get_by_label("Arrow").click();
+    harness.run();
+    let from = screen(&harness, 50.0, 50.0);
+    let to = screen(&harness, 180.0, 120.0);
+    drag(&mut harness, from, to);
+    let original = harness.state().document.annotations()[0].style.color;
+
+    let (sender, receiver) = mpsc::channel();
+    harness.state_mut().color_sample = Some(receiver);
+    sender.send(None).unwrap();
+    harness.run();
+    assert_eq!(
+        harness.state().document.annotations()[0].style.color,
+        original
+    );
+    assert!(harness.state().recent_colors.is_empty());
+
+    let sampled = scattershot_core::Color::rgb(20, 137, 214);
+    let (sender, receiver) = mpsc::channel();
+    harness.state_mut().color_sample = Some(receiver);
+    sender.send(Some(sampled)).unwrap();
+    harness.run();
+    assert_eq!(
+        harness.state().document.annotations()[0].style.color,
+        sampled
+    );
+    assert_eq!(harness.state().style.color, sampled);
+    harness.get_by_role_and_label(Role::RadioButton, "Recent color #1489D6");
+
+    harness.get_by_label("Undo").click();
+    harness.run();
+    assert_eq!(
+        harness.state().document.annotations()[0].style.color,
+        original
+    );
+}
+
 #[test]
 #[cfg(target_os = "macos")]
 fn dragging_empty_titlebar_space_requests_a_window_move_but_dragging_a_tool_does_not() {
@@ -264,10 +308,31 @@ fn resizing_editor_to_minimum_width_keeps_the_color_picker_visible() {
     let copy = harness.get_by_label("Copy").rect();
     let well = harness.get_by_label("Color picker").rect();
     assert!(well.top() >= copy.bottom());
+    #[cfg(target_os = "macos")]
+    assert_eyedropper_beside_swatch(&harness);
     let color = crate::editor::canvas::color32(harness.state().style.color);
     assert!(harness.output().shapes.iter().any(|clipped| {
         matches!(&clipped.shape, Shape::Rect(shape)
             if shape.fill == color && well.contains_rect(shape.rect)
                 && clipped.clip_rect.contains_rect(shape.rect))
+    }));
+}
+
+#[cfg(target_os = "macos")]
+fn assert_eyedropper_beside_swatch(harness: &egui_kittest::Harness<'_, crate::editor::Editor>) {
+    let well = harness
+        .get_by_role_and_label(Role::Button, "Color picker")
+        .rect();
+    let eyedropper = harness
+        .get_by_role_and_label(Role::Button, "Eyedropper")
+        .rect();
+    assert_eq!(eyedropper.size(), well.size());
+    assert_eq!(eyedropper.center().y, well.center().y);
+    assert!((0.0..=4.0).contains(&(eyedropper.left() - well.right())));
+    assert!(harness.output().shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, Shape::Text(glyph)
+            if glyph.galley.text() == egui_phosphor::regular::EYEDROPPER
+                && eyedropper.contains_rect(glyph.visual_bounding_rect())
+                && clipped.clip_rect.contains_rect(glyph.visual_bounding_rect()))
     }));
 }

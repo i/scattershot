@@ -37,7 +37,7 @@ impl Editor {
             vec![(id, rect(id))]
         };
         // Copies stack in the order made, so keep the originals' order.
-        picked.sort_unstable_by_key(|&(id, _)| id);
+        picked.sort_unstable_by_key(|&(id, _)| (self.document.layer_rank(id), id));
 
         self.clear_layer_selection_notice();
         self.history.record(&self.document);
@@ -65,8 +65,9 @@ impl Editor {
             let rect = visible_rect(&self.document, layer).expect("the selected layer is visible");
             (id, rect)
         }));
-        // Layer IDs follow the document's stacking order, not the order clicked.
-        clipboard.entries.sort_unstable_by_key(|&(id, _)| id);
+        clipboard
+            .entries
+            .sort_unstable_by_key(|&(id, _)| (self.document.layer_rank(id), id));
         clipboard.last_paste_offset = Point::default();
         self.status = match clipboard.entries.len() {
             1 => "Copied 1 layer. ⌘V pastes it.".into(),

@@ -269,14 +269,21 @@ impl Editor {
 
     fn target_at(&self, point: Point) -> Option<LayerId> {
         let selected = self.selected_at(point);
-        if selected.is_some() && self.document.copies().is_empty() {
+        if selected.is_some()
+            && !self.document.has_raised_layers()
+            && self.document.copies().is_empty()
+        {
             return selected;
         }
-        let target = hit(&self.document, point);
-        if target.is_some_and(|id| self.document.is_copy(id)) {
-            target
-        } else {
-            selected.or(target)
+        let target = hit(&self.document, point)?;
+        match selected {
+            Some(id)
+                if self.document.layer_rank(id) >= self.document.layer_rank(target)
+                    && !self.document.is_copy(target) =>
+            {
+                Some(id)
+            }
+            _ => Some(target),
         }
     }
 
@@ -316,22 +323,21 @@ pub(super) fn current_edit(document: &Document, id: LayerId) -> LayerEdit {
 }
 
 pub(super) fn hit(document: &Document, point: Point) -> Option<LayerId> {
-    let mut top_copy = None;
-    let mut smallest_detected = None;
+    let mut top = None;
     for layer in document.all_layers() {
         let Some(rect) = visible_rect(document, layer).filter(|rect| rect.contains(point)) else {
             continue;
         };
-        if document.is_copy(layer.id) {
-            top_copy = Some(layer.id);
-        } else {
-            let area = rect.width() * rect.height();
-            if smallest_detected.is_none_or(|(_, smallest)| area <= smallest) {
-                smallest_detected = Some((layer.id, area));
-            }
+        let copy = document.is_copy(layer.id);
+        let priority = (document.layer_rank(layer.id), copy);
+        let area = rect.width() * rect.height();
+        if top.is_none_or(|(_, best, smallest)| {
+            priority > best || (priority == best && (copy || area <= smallest))
+        }) {
+            top = Some((layer.id, priority, area));
         }
     }
-    top_copy.or_else(|| smallest_detected.map(|(id, _)| id))
+    top.map(|(id, _, _)| id)
 }
 
 pub(super) fn visible_rect(document: &Document, layer: &Layer) -> Option<Rect> {

@@ -17,14 +17,14 @@ pub fn composite(document: &Document, rgba: &[u8]) -> Pixmap {
     pixmap
 }
 
-/// Draws every annotation over `pixmap`, which has the document's size.
-pub(crate) fn draw_annotations(pixmap: &mut Pixmap, document: &Document) {
-    for annotation in document.annotations() {
+/// Draws every annotation over `pixmap`, bottom to top.
+fn draw_annotations(pixmap: &mut Pixmap, document: &Document) {
+    for (_, annotation) in document.stacked_marks() {
         draw_annotation(pixmap, annotation);
     }
 }
 
-fn draw_annotation(pixmap: &mut Pixmap, annotation: &Annotation) {
+pub(crate) fn draw_annotation(pixmap: &mut Pixmap, annotation: &Annotation) {
     let style = &annotation.style;
     match &annotation.shape {
         Shape::Arrow { from, to } => {

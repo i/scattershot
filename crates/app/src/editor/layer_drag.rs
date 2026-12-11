@@ -107,6 +107,9 @@ impl LayerDrag {
             DragKind::Move { first, others, .. } => (*first, others.as_slice()),
             DragKind::Resize { id, original, .. } => ((*id, *original), &[][..]),
         };
+        if self.guides.is_none() && matches!(self.kind, DragKind::Move { .. }) {
+            document.raise_layers(std::iter::once(first.0).chain(others.iter().map(|&(id, _)| id)));
+        }
         let guides = self.guides.get_or_insert_with(|| {
             Box::new(DragGuides {
                 candidates: Candidates::capture(document, first, others),

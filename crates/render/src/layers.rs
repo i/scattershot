@@ -1,6 +1,7 @@
-use scattershot_core::{Document, Layer, Rect};
+use scattershot_core::{Annotation, Document, Layer, Rect};
 use tiny_skia::{BlendMode, FilterQuality, Pixmap, PixmapPaint, Transform};
 
+use crate::composite::draw_annotation;
 use crate::element_mask;
 use crate::fill::Background;
 use crate::patch::Patch;
@@ -29,14 +30,22 @@ pub enum Stamp<'a> {
         text: &'a str,
         target: Rect,
     },
+    /// A mark drawn over everything stamped before it.
+    Annotation(&'a Annotation),
 }
 
 /// Source patches for changed detected layers that ride in nothing, then
-/// every edit in document order (detected layers, then copies): changed
-/// layers are drawn, and each drawn layer is followed by patches where the
-/// layers riding in it no longer sit, before any of those is drawn.
-/// Patches must not erase moved contents.
+/// every edit (detected layers, then copies) from the lowest rank up, with
+/// annotations interleaved by rank: changed layers are drawn, and each drawn
+/// layer is followed by patches where the layers riding in it no longer sit,
+/// before any of those is drawn. A layer rides at the rank of the layer it
+/// rides in, so patches never erase a layer drawn above its container.
 pub fn after_stamps(document: &Document) -> Vec<Stamp<'_>> {
+    ordered(document, true)
+}
+
+/// The stamps of `after_stamps`, with annotations only when `with_marks`.
+fn ordered(document: &Document, with_marks: bool) -> Vec<Stamp<'_>> {
     let mut stamps: Vec<_> = document
         .changes()
         .filter(|(layer, _)| !document.is_copy(layer.id) && document.container(layer.id).is_none())
@@ -45,10 +54,12 @@ pub fn after_stamps(document: &Document) -> Vec<Stamp<'_>> {
             target: layer.source,
         })
         .collect();
+    let mut groups = Vec::new();
     for (layer, edit) in document.edits() {
+        let mut group = Vec::new();
         if document.is_change(layer, edit) && !edit.removed {
             let target = edit.target;
-            stamps.push(match edit.text.as_deref() {
+            group.push(match edit.text.as_deref() {
                 Some(text) => Stamp::Retyped {
                     layer,
                     text,
@@ -57,41 +68,74 @@ pub fn after_stamps(document: &Document) -> Vec<Stamp<'_>> {
                 None => Stamp::Pixels { layer, target },
             });
         }
-        if document.visible_place(layer.id).is_none() {
-            continue;
+        if document.visible_place(layer.id).is_some() {
+            group.extend(document.edits().filter_map(|(inner, inner_edit)| {
+                if document.container(inner.id) != Some(layer.id) {
+                    return None;
+                }
+                let rest = document.resting_place(inner.id)?;
+                (inner_edit.removed || inner_edit.target != rest).then_some(Stamp::Patch {
+                    layer: inner,
+                    target: rest,
+                })
+            }));
         }
-        stamps.extend(document.edits().filter_map(|(inner, inner_edit)| {
-            if document.container(inner.id) != Some(layer.id) {
-                return None;
-            }
-            let rest = document.resting_place(inner.id)?;
-            (inner_edit.removed || inner_edit.target != rest).then_some(Stamp::Patch {
-                layer: inner,
-                target: rest,
-            })
-        }));
+        groups.push((document.layer_rank(layer.id), group));
     }
+    if document.has_raised_layers() {
+        groups.sort_by_key(|&(rank, _)| rank);
+    }
+    let mut marks = document.stacked_marks().filter(|_| with_marks).peekable();
+    for (rank, group) in groups {
+        while let Some((_, annotation)) = marks.next_if(|&(mark, _)| mark < rank) {
+            stamps.push(Stamp::Annotation(annotation));
+        }
+        stamps.extend(group);
+    }
+    stamps.extend(marks.map(|(_, annotation)| Stamp::Annotation(annotation)));
     stamps
+}
+
+/// Splits off the run of annotations at the end of `stamps`: what lies over
+/// every layer drawn.
+pub fn split_top_marks<'s, 'a>(stamps: &'s [Stamp<'a>]) -> (&'s [Stamp<'a>], &'s [Stamp<'a>]) {
+    let cut = stamps
+        .iter()
+        .rposition(|stamp| !matches!(stamp, Stamp::Annotation(_)))
+        .map_or(0, |last| last + 1);
+    stamps.split_at(cut)
 }
 
 /// Applies layer edits without annotations or markers. Stamps read from the
 /// original screenshot, including when layers are swapped.
 pub fn after(document: &Document, rgba: &[u8]) -> Pixmap {
+    render_stamps(document, rgba, &ordered(document, false))
+}
+
+/// Draws `stamps`, in order, over the screenshot. Stamps read from the
+/// original screenshot, including when layers are swapped.
+pub fn render_stamps(document: &Document, rgba: &[u8], stamps: &[Stamp<'_>]) -> Pixmap {
     let image = Screenshot::new(document.width(), document.height(), rgba);
     let mut pixmap = image.pixmap();
-    for stamp in after_stamps(document) {
+    draw_stamps(&mut pixmap, image, stamps);
+    pixmap
+}
+
+/// Draws `stamps` over `pixmap`, reading layer pixels from `image`.
+pub(crate) fn draw_stamps(pixmap: &mut Pixmap, image: Screenshot<'_>, stamps: &[Stamp<'_>]) {
+    for &stamp in stamps {
         match stamp {
             Stamp::Patch { layer, target } if target == layer.source => {
-                Patch::new(image, layer.source).apply(&mut pixmap, layer.source)
+                Patch::new(image, layer.source).apply(pixmap, layer.source)
             }
             Stamp::Patch { layer, target } => stamp_pixels(
-                &mut pixmap,
+                pixmap,
                 &Patch::new(image, layer.source).cut_out(),
                 target,
                 BlendMode::SourceOver,
             ),
             Stamp::Pixels { layer, target } => stamp_pixels(
-                &mut pixmap,
+                pixmap,
                 &cutout(image, layer.source),
                 target,
                 BlendMode::SourceOver,
@@ -101,14 +145,14 @@ pub fn after(document: &Document, rgba: &[u8]) -> Pixmap {
                 text,
                 target,
             } => stamp_pixels(
-                &mut pixmap,
+                pixmap,
                 &retype::draw(image, layer, text, target),
                 target,
                 BlendMode::Source,
             ),
+            Stamp::Annotation(annotation) => draw_annotation(pixmap, annotation),
         }
     }
-    pixmap
 }
 
 fn cutout(image: Screenshot<'_>, source: Rect) -> Pixmap {

@@ -4,6 +4,8 @@
 mod actions;
 mod canvas;
 mod detection;
+#[cfg(target_os = "macos")]
+mod eyedropper;
 mod gesture;
 mod guides;
 mod history;
@@ -85,6 +87,8 @@ pub struct Editor {
     /// What the next mark is drawn with.
     style: Style,
     recent_colors: Vec<Color>,
+    #[cfg(target_os = "macos")]
+    color_sample: Option<std::sync::mpsc::Receiver<Option<Color>>>,
     default_size: f32,
     selection: Option<Selection>,
     layer_clipboard: LayerClipboard,
@@ -121,6 +125,8 @@ impl Editor {
                 size: default_size,
             },
             recent_colors: Vec::new(),
+            #[cfg(target_os = "macos")]
+            color_sample: None,
             default_size,
             selection: None,
             layer_clipboard: LayerClipboard::default(),
@@ -153,6 +159,12 @@ impl Editor {
         ) {
             self.status = status;
         }
+
+        #[cfg(target_os = "macos")]
+        if let Some(color) = eyedropper::poll(&mut self.color_sample) {
+            toolbar::apply_color(self, color);
+        }
+
         shortcuts::handle(self, ui);
         ui.painter()
             .rect_filled(ui.max_rect(), 0.0, theme::SURROUND);

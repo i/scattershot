@@ -10,12 +10,23 @@ use crate::{Annotation, AnnotationId, Layer, LayerEdit, LayerId, Rect, Shape, Si
 pub struct Document {
     width: u32,
     height: u32,
+    /// In creation order, so `AnnotationId`s ascend and can be binary-searched.
     annotations: Vec<Annotation>,
     next_id: u64,
     layers: Vec<Layer>,
     copies: Vec<Layer>,
     next_copy_id: u32,
     edits: BTreeMap<LayerId, LayerEdit>,
+    /// Visual order, bottom to top, of every annotation exactly once and of
+    /// the layers the user raised. A layer not in it is at the baseline rank
+    /// zero, under all of it.
+    stack: Vec<Entry>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Entry {
+    Mark(AnnotationId),
+    Layer(LayerId),
 }
 
 /// Everything undo restores. Detected layers are not in it: they are
@@ -25,6 +36,7 @@ pub struct Snapshot {
     annotations: Vec<Annotation>,
     copies: Vec<Layer>,
     edits: BTreeMap<LayerId, LayerEdit>,
+    stack: Vec<Entry>,
 }
 
 impl Document {
@@ -38,6 +50,7 @@ impl Document {
             copies: Vec::new(),
             next_copy_id: 0,
             edits: BTreeMap::new(),
+            stack: Vec::new(),
         }
     }
 
@@ -53,32 +66,105 @@ impl Document {
         Size::new(self.width as f32, self.height as f32)
     }
 
-    /// In drawing order: later annotations are drawn over earlier ones.
+    /// In creation order. Visual order is `stacked_marks`.
     pub fn annotations(&self) -> &[Annotation] {
         &self.annotations
+    }
+
+    /// Annotations bottom to top with their visual ranks: positive and
+    /// ascending, shared with `layer_rank`.
+    pub fn stacked_marks(&self) -> impl DoubleEndedIterator<Item = (usize, &Annotation)> {
+        self.stack
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| match *entry {
+                Entry::Mark(id) => self.get(id).map(|annotation| (index + 1, annotation)),
+                Entry::Layer(_) => None,
+            })
     }
 
     pub fn add(&mut self, style: Style, shape: Shape) -> AnnotationId {
         let id = AnnotationId(self.next_id);
         self.next_id += 1;
         self.annotations.push(Annotation { id, style, shape });
+        self.stack.push(Entry::Mark(id));
         id
     }
 
-    pub fn get(&self, id: AnnotationId) -> Option<&Annotation> {
+    fn index_of(&self, id: AnnotationId) -> Option<usize> {
         self.annotations
-            .iter()
-            .find(|annotation| annotation.id == id)
+            .binary_search_by_key(&id.0, |annotation| annotation.id.0)
+            .ok()
+    }
+
+    pub fn get(&self, id: AnnotationId) -> Option<&Annotation> {
+        self.index_of(id).map(|index| &self.annotations[index])
     }
 
     pub fn get_mut(&mut self, id: AnnotationId) -> Option<&mut Annotation> {
-        self.annotations
-            .iter_mut()
-            .find(|annotation| annotation.id == id)
+        let index = self.index_of(id)?;
+        Some(&mut self.annotations[index])
     }
 
     pub fn remove(&mut self, id: AnnotationId) {
-        self.annotations.retain(|annotation| annotation.id != id);
+        if let Some(index) = self.index_of(id) {
+            self.annotations.remove(index);
+            self.stack.retain(|&entry| entry != Entry::Mark(id));
+        }
+    }
+
+    /// Moves annotation `id` above everything else.
+    pub fn raise_mark(&mut self, id: AnnotationId) {
+        if self.index_of(id).is_none() || self.stack.last() == Some(&Entry::Mark(id)) {
+            return;
+        }
+        self.stack.retain(|&entry| entry != Entry::Mark(id));
+        self.stack.push(Entry::Mark(id));
+    }
+
+    /// Whether any layer holds a rank, edited or not.
+    pub fn has_raised_layers(&self) -> bool {
+        self.stack.len() > self.annotations.len()
+    }
+
+    /// The visual rank of a layer's pixels: zero unless the layer, or a layer
+    /// it rides in, was raised and is edited. A raised layer that has no edit
+    /// shows nothing of its own, so its rank does not count.
+    pub fn layer_rank(&self, id: LayerId) -> usize {
+        if !self.has_raised_layers() {
+            return 0;
+        }
+        let mut rank = 0;
+        let mut current = Some(id);
+        while let Some(layer) = current {
+            if self.edits.contains_key(&layer)
+                && let Some(position) = self.stack.iter().position(|&e| e == Entry::Layer(layer))
+            {
+                rank = rank.max(position + 1);
+            }
+            current = self.container(layer);
+        }
+        rank
+    }
+
+    /// Moves layers above everything else, keeping the order they had. Layers
+    /// riding in a raised layer follow it without being listed.
+    pub fn raise_layers(&mut self, ids: impl Iterator<Item = LayerId>) {
+        let mut group: Vec<LayerId> = ids.filter(|&id| self.layer(id).is_some()).collect();
+        group.sort_by_key(|&id| (self.layer_rank(id), id));
+        group.dedup();
+        self.stack
+            .retain(|entry| !matches!(entry, Entry::Layer(id) if group.contains(id)));
+        self.stack.extend(group.into_iter().map(Entry::Layer));
+    }
+
+    /// Forgets the rank of every layer without an edit: raising one reserves
+    /// its place before its first edit, and a drag that edits nothing leaves
+    /// the reservation behind.
+    pub fn prune_layer_order(&mut self) {
+        let edits = &self.edits;
+        self.stack
+            .retain(|entry| !matches!(entry, Entry::Layer(id) if !edits.contains_key(id)));
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -86,6 +172,7 @@ impl Document {
             annotations: self.annotations.clone(),
             copies: self.copies.clone(),
             edits: self.edits.clone(),
+            stack: self.stack.clone(),
         }
     }
 
@@ -95,6 +182,7 @@ impl Document {
         self.annotations = snapshot.annotations;
         self.copies = snapshot.copies;
         self.edits = snapshot.edits;
+        self.stack = snapshot.stack;
     }
 
     /// Whether the document is in the state `snapshot` recorded.
@@ -102,6 +190,7 @@ impl Document {
         self.annotations == snapshot.annotations
             && self.copies == snapshot.copies
             && self.edits == snapshot.edits
+            && self.stack == snapshot.stack
     }
 
     /// Detection finishes after the editor opens, so the layers arrive once,
@@ -243,6 +332,8 @@ impl Document {
             .map(|copy| copy.id)
             .collect();
         self.copies.retain(|copy| !removed.contains(&copy.id));
+        self.stack
+            .retain(|entry| !matches!(entry, Entry::Layer(layer) if removed.contains(layer)));
         for id in removed {
             self.edits.remove(&id);
         }

@@ -47,6 +47,15 @@ fn harness_with_settings(
         height,
         rgba: vec![255; (width * height * 4) as usize],
     };
+    harness_with_screenshot(screenshot, layers, notice, settings)
+}
+
+fn harness_with_screenshot(
+    screenshot: Screenshot,
+    layers: Vec<Layer>,
+    notice: Option<&str>,
+    settings: EditorSettings,
+) -> Harness<'static, Editor> {
     let mut editor = Editor::new(screenshot, settings);
     let (sender, receiver) = mpsc::channel();
     assert!(

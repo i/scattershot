@@ -17,7 +17,7 @@ mod text;
 
 pub use comparison::{CHANGE_COLOR, output};
 pub use composite::composite;
-pub use layers::{Stamp, after, after_stamps, layer_pixels};
+pub use layers::{Stamp, after, after_stamps, layer_pixels, render_stamps, split_top_marks};
 pub use patch::background_patch;
 pub use retype::{RetypedRun, retyped_runs, retyped_text, retyped_text_placement};
 pub use sprite::{text_label, text_label_placement, text_label_size};

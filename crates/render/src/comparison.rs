@@ -1,8 +1,8 @@
 use scattershot_core::{Color, Document, Point, Rect, change_label};
 use tiny_skia::{PathBuilder, Pixmap, Stroke, StrokeDash, Transform};
 
-use crate::composite::{draw_annotations, stamp};
-use crate::layers::after;
+use crate::composite::stamp;
+use crate::layers::{after_stamps, draw_stamps, split_top_marks};
 use crate::pixels::{Screenshot, copy_pixels};
 use crate::sprite::{label, paint};
 use crate::text::{self, TextFace};
@@ -21,8 +21,12 @@ pub fn output(document: &Document, rgba: &[u8]) -> Pixmap {
     if document.changes().next().is_none() {
         return crate::composite(document, rgba);
     }
-    let mut before = Screenshot::new(document.width(), document.height(), rgba).pixmap();
-    let mut after = after(document, rgba);
+    let image = Screenshot::new(document.width(), document.height(), rgba);
+    let mut before = image.pixmap();
+    let stamps = after_stamps(document);
+    let (under, top) = split_top_marks(&stamps);
+    let mut after = image.pixmap();
+    draw_stamps(&mut after, image, under);
     let dash = Stroke {
         width: 2.0,
         dash: StrokeDash::new(vec![5.0, 3.0], 0.0),
@@ -36,7 +40,7 @@ pub fn output(document: &Document, rgba: &[u8]) -> Pixmap {
             mark(&mut after, edit.target, &chip, &dash);
         }
     }
-    draw_annotations(&mut after, document);
+    draw_stamps(&mut after, image, top);
     compare(&before, &after)
 }
 

@@ -49,7 +49,9 @@ const DIVIDER_STEP: f32 = DIVIDER_WIDTH + CONTROL_SPACING;
 
 const TOOLS_SPAN: f32 = Tool::ALL.len() as f32 * CELL_STEP + DIVIDER_STEP;
 
-const STYLES_SPAN: f32 = (1.0 + SIZES.len() as f32) * CELL_STEP + DIVIDER_STEP;
+const COLOR_CONTROLS: usize = if cfg!(target_os = "macos") { 2 } else { 1 };
+
+const STYLES_SPAN: f32 = (COLOR_CONTROLS + SIZES.len()) as f32 * CELL_STEP + DIVIDER_STEP;
 
 const ACTIONS_SPAN: f32 = 3.0 * CELL_STEP + COPY_WIDTH + CONTROL_SPACING;
 
@@ -332,6 +334,24 @@ fn colors(editor: &mut Editor, ui: &mut Ui) {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        let eyedropper = button(ui, CELL_SIZE, Role::Button, "Eyedropper", None);
+        paint_icon(
+            ui,
+            eyedropper.rect.center(),
+            icon::EYEDROPPER,
+            icon_font(17.0, false),
+        );
+        if eyedropper
+            .on_hover_text("Sample a color from the screen")
+            .clicked()
+            && editor.color_sample.is_none()
+        {
+            editor.color_sample = Some(super::eyedropper::start(ui.ctx()));
+        }
+    }
+
     let mut clicked = None;
     for &color in &editor.recent_colors {
         let label = format!(
@@ -374,7 +394,7 @@ fn swatch(ui: &Ui, rect: Rect, color: Color32) {
         .rect(rect, 4.0, color, SWATCH_BORDER, StrokeKind::Inside);
 }
 
-fn apply_color(editor: &mut Editor, color: Color) {
+pub(super) fn apply_color(editor: &mut Editor, color: Color) {
     editor.set_color(color);
     editor.recent_colors.retain(|&recent| recent != color);
     if editor.recent_colors.len() == RECENT_COLOR_LIMIT {

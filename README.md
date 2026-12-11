@@ -67,6 +67,8 @@ Scattershot finds the buttons, cards, and text in the screenshot by itself. Each
 - Press **Delete** to remove it.
 - Hold **⌘** while you drag to drag a copy. A copied card brings its text along, so you can change that text too.
 
+Moving a layer or mark brings it to the front. Clicking only selects it.
+
 ### Picking things
 
 - Click a layer to pick it. **Shift**-click to pick more.
@@ -80,6 +82,8 @@ Pink lines show when the thing you drag lines up with something nearby, or when 
 ### Drawing
 
 Draw arrows, text, boxes, ovals, and scribbles to point at things. They go on the after picture.
+
+On macOS, click the eyedropper next to the color swatch and pick a color anywhere on screen.
 
 ## Keyboard shortcuts
 

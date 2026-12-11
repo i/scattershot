@@ -10,7 +10,6 @@ use scattershot_core::{Annotation, Color, Point, Shape, arrow_geometry, smooth_s
 use super::gesture::{self, ActiveGesture};
 use super::guides::{Guide, GuideLines};
 use super::image_texture::FULL_UV;
-use super::pointer::HIT_SLOP;
 use super::sprites::PlacedSprite;
 use super::tool::Tool;
 use super::view::View;
@@ -39,34 +38,38 @@ impl Editor {
             Some(ActiveGesture::Layer(drag)) => drag.resize_original(),
             _ => None,
         };
-        self.layer_preview.paint(
-            ctx,
-            painter,
-            view,
-            &self.screenshot,
-            &self.document,
-            resizing,
-        );
-
         let select = self.tool == Tool::Select;
         let mut layer_hover = if select && self.gesture.is_none() {
             hover
         } else {
             None
         };
-        let hit_slop = view.length_to_image(HIT_SLOP);
-        let mut selection = None;
-        for annotation in self.document.annotations() {
-            let sprite = self.sprites.place(ctx, annotation);
-            if layer_hover.is_some_and(|point| gesture::hits(annotation, sprite, point, hit_slop)) {
-                layer_hover = None;
-            }
-            let selected = self.selection == Some(Selection::Mark(annotation.id));
-            paint_annotation(painter, &view, annotation, sprite, selected);
-            if selected {
-                selection = Some((annotation, sprite));
-            }
+        if let Some(point) = layer_hover
+            && self.hit_mark(ctx, point).is_some()
+        {
+            layer_hover = None;
         }
+        let selected_mark = match self.selection {
+            Some(Selection::Mark(id)) => Some(id),
+            _ => None,
+        };
+        let sprites = &mut self.sprites;
+        self.layer_preview.paint(
+            painter,
+            view,
+            &self.screenshot,
+            &self.document,
+            resizing,
+            &mut |painter, annotation| {
+                let sprite = sprites.place(ctx, annotation);
+                let selected = selected_mark == Some(annotation.id);
+                paint_annotation(painter, &view, annotation, sprite, selected);
+            },
+        );
+        let selection = selected_mark.and_then(|id| {
+            let annotation = self.document.get(id)?;
+            Some((annotation, self.sprites.place(ctx, annotation)))
+        });
         if let Some((annotation, sprite)) = selection {
             if matches!(annotation.shape, Shape::Text { .. }) {
                 let bounds = view.rect_to_screen(gesture::bounds(annotation, sprite));

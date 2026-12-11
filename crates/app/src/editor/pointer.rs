@@ -102,7 +102,7 @@ impl Editor {
         if matches!(self.tool, Tool::Select | Tool::Text) {
             let modifiers = ctx.input(|input| input.modifiers);
             let copy = self.tool == Tool::Select && self.keys.copy_drag.is_held(modifiers);
-            if let Some(hit) = self.hit(ctx, press) {
+            if let Some(hit) = self.hit_mark(ctx, press) {
                 self.clear_layer_selection_notice();
                 self.history.record(&self.document);
                 let id = if copy {
@@ -110,6 +110,7 @@ impl Editor {
                     let (style, shape) = (original.style, original.shape.clone());
                     self.document.add(style, shape)
                 } else {
+                    self.document.raise_mark(hit);
                     hit
                 };
                 self.selection = Some(Selection::Mark(id));
@@ -196,6 +197,9 @@ impl Editor {
                 self.selection = None;
             }
         }
+        if matches!(active, ActiveGesture::Layer(_)) {
+            self.document.prune_layer_order();
+        }
         self.history.settle(&self.document);
     }
 
@@ -222,7 +226,7 @@ impl Editor {
 
         match self.tool {
             Tool::Select => {
-                if let Some(id) = self.hit(ctx, point) {
+                if let Some(id) = self.hit_mark(ctx, point) {
                     self.clear_layer_selection_notice();
                     self.selection = Some(Selection::Mark(id));
                     if double {
@@ -234,10 +238,10 @@ impl Editor {
             }
             Tool::Draw => {}
             Tool::Arrow | Tool::Outline | Tool::Filled => {
-                self.selection = self.hit(ctx, point).map(Selection::Mark);
+                self.selection = self.hit_mark(ctx, point).map(Selection::Mark);
             }
             Tool::Text => {
-                let hit_text = self.hit(ctx, point).filter(|id| {
+                let hit_text = self.hit_mark(ctx, point).filter(|id| {
                     matches!(
                         self.document.get(*id).map(|annotation| &annotation.shape),
                         Some(Shape::Text { .. })
@@ -263,17 +267,22 @@ impl Editor {
             .map(|(handle, _)| (annotation.id, handle))
     }
 
-    /// The topmost mark under `point`.
-    fn hit(&mut self, ctx: &Context, point: Point) -> Option<AnnotationId> {
+    pub(super) fn hit_mark(&mut self, ctx: &Context, point: Point) -> Option<AnnotationId> {
         let tolerance = self.viewport.view().length_to_image(HIT_SLOP);
-        self.document
-            .annotations()
-            .iter()
+        let (rank, id) = self
+            .document
+            .stacked_marks()
             .rev()
-            .find_map(|annotation| {
+            .find_map(|(rank, annotation)| {
                 let sprite = self.sprites.place(ctx, annotation);
-                gesture::hits(annotation, sprite, point, tolerance).then_some(annotation.id)
-            })
+                gesture::hits(annotation, sprite, point, tolerance).then_some((rank, annotation.id))
+            })?;
+        let layer_rank = if self.document.has_raised_layers() {
+            super::layers::hit(&self.document, point).map_or(0, |id| self.document.layer_rank(id))
+        } else {
+            0
+        };
+        (rank > layer_rank).then_some(id)
     }
 }
 

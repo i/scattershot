@@ -124,7 +124,7 @@ impl ImageTexture {
     }
 }
 
-fn subtract(visible: &mut Vec<Rect>, cut: Rect) {
+pub(super) fn subtract(visible: &mut Vec<Rect>, cut: Rect) {
     // Walking backward leaves any newly split pieces out of this iteration.
     for index in (0..visible.len()).rev() {
         let overlap = visible[index].intersect(cut);

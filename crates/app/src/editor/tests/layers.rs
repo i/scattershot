@@ -8,9 +8,10 @@ use super::super::canvas::SELECTION_COLOR;
 use super::super::tool::Tool;
 use super::{
     Editor, Selection, click, command_drag, drag, harness_with_layers as harness,
-    harness_with_settings, modifier_drag, screen, type_text,
+    harness_with_screenshot, harness_with_settings, modifier_drag, screen, type_text,
 };
 use crate::config::{CopyModifier, EditorSettings};
+use crate::screenshot::Screenshot;
 
 fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
     Rect::from_corners(Point::new(left, top), Point::new(right, bottom))
@@ -124,6 +125,111 @@ fn select_picks_a_mark_above_a_layer_and_the_layer_where_it_is_uncovered() {
         harness.state().selection,
         Some(Selection::Mark(id)) if id == mark
     ));
+}
+
+#[test]
+fn dragging_over_a_rectangle_raises_the_layer_until_the_rectangle_is_dragged() {
+    let green = [70, 180, 100, 255];
+    let mut pixels = vec![[255; 4]; 400 * 200];
+    for row in pixels.as_chunks_mut::<400>().0.iter_mut().skip(30).take(60) {
+        row[40..120].fill(green);
+    }
+    let screenshot = Screenshot {
+        name: "a green button".into(),
+        width: 400,
+        height: 200,
+        rgba: pixels.into_flattened(),
+    };
+    let mut harness = harness_with_screenshot(
+        screenshot,
+        vec![region()],
+        None,
+        EditorSettings::for_test(std::env::temp_dir()),
+    );
+    harness.key_press(Key::G);
+    harness.key_press(Key::F);
+    harness.run();
+    drag_pixels(&mut harness, (140.0, 35.0), (245.0, 90.0));
+    let mark = harness.state().document.annotations()[0].id;
+    harness.key_press(Key::V);
+    harness.run();
+
+    let start = screen(&harness, 80.0, 60.0);
+    let end = screen(&harness, 175.0, 60.0);
+    harness.hover_at(start);
+    harness.drag_at(start);
+    harness.run();
+    harness.hover_at(end);
+    harness.run();
+    assert!(layer_covers_rectangle_at_overlap(&harness));
+    harness.drop_at(end);
+    harness.run();
+    assert!(layer_covers_rectangle_at_overlap(&harness));
+    assert_eq!(exported_overlap(&harness), green);
+
+    click(&mut harness, 230.0, 60.0);
+    assert_eq!(harness.state().selection, Some(Selection::Mark(mark)));
+    assert!(layer_covers_rectangle_at_overlap(&harness));
+    click(&mut harness, 175.0, 60.0);
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(0)));
+
+    drag_pixels(&mut harness, (230.0, 60.0), (240.0, 70.0));
+    assert!(!layer_covers_rectangle_at_overlap(&harness));
+    assert_eq!(exported_overlap(&harness), [255, 59, 48, 255]);
+    command_key(&mut harness, Key::Z);
+    assert!(layer_covers_rectangle_at_overlap(&harness));
+    assert_eq!(exported_overlap(&harness), green);
+    command_key(&mut harness, Key::Z);
+    assert!(harness.state().document.edit(LayerId(0)).is_none());
+    assert!(!layer_covers_rectangle_at_overlap(&harness));
+}
+
+#[test]
+fn picking_overlapping_moved_layers_follows_the_last_drag_until_undo() {
+    let mut harness = harness(sibling_layers());
+    harness.key_press(Key::G);
+    harness.run();
+    drag_pixels(&mut harness, (240.0, 60.0), (180.0, 60.0));
+    drag_pixels(&mut harness, (80.0, 60.0), (165.0, 60.0));
+
+    click(&mut harness, 300.0, 150.0);
+    click(&mut harness, 190.0, 60.0);
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(0)));
+
+    command_key(&mut harness, Key::Z);
+    click(&mut harness, 190.0, 60.0);
+    assert_eq!(harness.state().selected_layer(), Some(LayerId(1)));
+}
+
+fn layer_covers_rectangle_at_overlap(harness: &Harness<'_, Editor>) -> bool {
+    let point = screen(harness, 175.0, 60.0);
+    harness
+        .output()
+        .shapes
+        .iter()
+        .rev()
+        .filter(|clipped| clipped.clip_rect.contains(point))
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Mesh(mesh) if mesh.calc_bounds().contains(point) => Some(true),
+            egui::Shape::Rect(rect)
+                if rect.fill == egui::Color32::from_rgb(255, 59, 48)
+                    && rect.rect.contains(point) =>
+            {
+                Some(false)
+            }
+            _ => None,
+        })
+        .expect("the layer or the rectangle is visible at the overlap")
+}
+
+fn exported_overlap(harness: &Harness<'_, Editor>) -> [u8; 4] {
+    let editor = harness.state();
+    let screenshot = &editor.screenshot;
+    let export = scattershot_render::output(&editor.document, &screenshot.rgba);
+    let pixel = export
+        .pixel(175, export.height() - screenshot.height + 60)
+        .unwrap();
+    [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()]
 }
 
 fn marquee_layers() -> Vec<Layer> {
