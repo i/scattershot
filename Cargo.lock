@@ -3112,7 +3112,7 @@ dependencies = [
 
 [[package]]
 name = "scattershot"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "arboard",
  "block2 0.6.2",
@@ -3148,11 +3148,11 @@ dependencies = [
 
 [[package]]
 name = "scattershot-core"
-version = "0.2.25"
+version = "0.2.26"
 
 [[package]]
 name = "scattershot-detect"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "image",
  "scattershot-core",
@@ -3160,7 +3160,7 @@ dependencies = [
 
 [[package]]
 name = "scattershot-render"
-version = "0.2.25"
+version = "0.2.26"
 dependencies = [
  "ab_glyph",
  "scattershot-core",

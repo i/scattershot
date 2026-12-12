@@ -131,7 +131,7 @@ fn assert_crop(harness: &mut Harness<'_, Crop>, selection: Rect, copy: bool) {
 fn crop_opens_with_undimmed_pixels_and_crosshair() {
     let mut harness = harness();
     assert_only_screenshot(&harness);
-    move_to(&mut harness, [180.0, 110.0], Modifiers::NONE);
+    move_to(&mut harness, [20.0, 10.0], Modifiers::NONE);
     assert_only_screenshot(&harness);
     assert_eq!(
         harness.output().platform_output.cursor_icon,
@@ -248,12 +248,72 @@ fn crop_escape_cancels_during_a_drag() {
 }
 
 #[test]
-fn crop_crosshair_click_does_not_select_or_finish() {
+fn crop_click_takes_the_frontmost_window_without_space() {
+    for (at, modifiers, selection, copy) in [
+        (
+            [180.0, 110.0],
+            Modifiers::NONE,
+            rect(40.0, 20.0, 320.0, 200.0),
+            false,
+        ),
+        (
+            [345.0, 110.0],
+            Modifiers::CTRL,
+            rect(60.0, 30.0, 370.0, 230.0),
+            true,
+        ),
+    ] {
+        let mut harness = harness();
+        start(&mut harness, at);
+        assert!(harness.state_mut().take_outcome().is_none());
+        release(&mut harness, at, modifiers);
+        assert_crop(&mut harness, selection, copy);
+    }
+}
+
+#[test]
+fn crop_click_on_empty_desktop_does_not_finish() {
     let mut harness = harness();
-    let at = [180.0, 110.0];
+    let at = [20.0, 10.0];
     start(&mut harness, at);
     release(&mut harness, at, Modifiers::NONE);
     assert!(harness.state_mut().take_outcome().is_none());
+}
+
+#[test]
+fn crop_outlines_the_hovered_window_until_a_drag_starts() {
+    let mut harness = harness();
+    let at = [180.0, 110.0];
+    let window = egui::Rect::from_min_max(
+        screen(&harness, [40.0, 20.0]),
+        screen(&harness, [320.0, 200.0]),
+    );
+    let has_outline = |harness: &Harness<'_, Crop>| {
+        harness.output().shapes.iter().any(|shape| {
+            matches!(&shape.shape, Shape::Rect(frame)
+                if frame.rect == window && frame.fill == egui::Color32::TRANSPARENT
+                    && frame.stroke.width > 0.0)
+        })
+    };
+    move_to(&mut harness, at, Modifiers::NONE);
+    assert!(has_outline(&harness));
+    assert_eq!(
+        harness.output().platform_output.cursor_icon,
+        CursorIcon::Crosshair
+    );
+    start(&mut harness, at);
+    move_to(&mut harness, [240.0, 150.0], Modifiers::COMMAND);
+    assert!(!has_outline(&harness));
+
+    // Returning inside the click threshold doesn't turn a drag into a click.
+    release(&mut harness, [184.0, 114.0], Modifiers::COMMAND);
+    assert_crop(&mut harness, rect(180.0, 110.0, 184.0, 114.0), false);
+}
+
+#[test]
+fn crop_enter_does_not_capture_the_hovered_window() {
+    let mut harness = harness();
+    move_to(&mut harness, [180.0, 110.0], Modifiers::NONE);
     key(&mut harness, Key::Enter, true, Modifiers::NONE);
     assert!(harness.state_mut().take_outcome().is_none());
 }

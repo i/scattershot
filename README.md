@@ -51,7 +51,7 @@ You only do this once. Updates keep the permission.
 ### Taking a screenshot
 
 1. Press **⌘⇧2**. The screen freezes.
-2. Drag a box around the part you want. To take a whole window, press **Space** and click the window. Scroll to pick a smaller part of it.
+2. Click the outlined window to capture it, or drag a box around the part you want. To pick a smaller part of a window, press **Space**, scroll, then click.
 3. The editor opens. Change the screenshot until it looks the way you want.
 4. Press **⌘↵**. The before-and-after picture and a written list of the changes are copied. Paste them wherever you need them.
 

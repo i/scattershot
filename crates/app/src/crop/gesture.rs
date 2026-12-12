@@ -3,6 +3,7 @@ use scattershot_core::{Layer, Point, Rect};
 
 use crate::capture::WindowFrame;
 
+use super::candidates::front_window;
 use super::overlay::PixelMapping;
 use super::snap::Snap;
 
@@ -87,6 +88,11 @@ impl DragState {
             } else {
                 update.preview = Some((rect, cursor));
             }
+        } else if release.is_some()
+            && mapping.screen.contains(cursor)
+            && ctx.input(|input| input.pointer.button_clicked(PointerButton::Primary))
+        {
+            update.released = front_window(windows, point).map(|(_, rect)| (rect, modifiers.ctrl));
         }
         if release.is_some() || !down {
             self.gesture = None;

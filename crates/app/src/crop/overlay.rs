@@ -68,6 +68,15 @@ impl PixelMapping {
         );
     }
 
+    pub(super) fn paint_window_outline(&self, ui: &Ui, rect: Rect) {
+        ui.painter().with_clip_rect(self.screen).rect_stroke(
+            self.rect(rect),
+            0,
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(100, 145, 205, 200)),
+            StrokeKind::Inside,
+        );
+    }
+
     pub(super) fn paint_drag(&self, ui: &Ui, rect: Rect, cursor: Pos2) {
         let painter = ui.painter().with_clip_rect(self.screen);
         let pixel = 1.0 / self.scale;

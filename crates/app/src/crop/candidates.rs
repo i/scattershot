@@ -6,7 +6,14 @@ use std::sync::{
 use egui::{Context, ViewportId};
 use scattershot_core::{Layer, Point, Rect, Size};
 
-use crate::capture::{Capture, DisplayCapture};
+use crate::capture::{Capture, DisplayCapture, WindowFrame};
+
+pub(super) fn front_window(windows: &[WindowFrame], pointer: Point) -> Option<(usize, Rect)> {
+    windows.iter().enumerate().find_map(|(index, window)| {
+        let rect = window.rect;
+        rect.contains(pointer).then_some((index, rect))
+    })
+}
 
 pub(super) fn bounds(display: &DisplayCapture) -> Rect {
     Rect::from_origin_size(
@@ -24,14 +31,9 @@ pub(super) struct Chain {
 
 impl Chain {
     pub(super) fn at(display: &DisplayCapture, layers: &[Layer], pointer: Point) -> Self {
-        let Some(window) = display
-            .windows
-            .iter()
-            .position(|window| window.rect.contains(pointer))
-        else {
+        let Some((window, window_rect)) = front_window(&display.windows, pointer) else {
             return Self::default();
         };
-        let window_rect = display.windows[window].rect;
         let inside_window =
             |rect: Rect| window_rect.contains(rect.min()) && window_rect.contains(rect.max());
         let (leaf, region_count) = layers

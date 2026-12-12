@@ -24,7 +24,7 @@ use scattershot_core::Rect;
 use crate::capture::{Capture, DisplayCapture};
 use crate::screenshot::Screenshot;
 
-use candidates::{Chain, Detection, bounds};
+use candidates::{Chain, Detection, bounds, front_window};
 use gesture::DragState;
 use overlay::PixelMapping;
 
@@ -161,6 +161,12 @@ impl Crop {
             );
             if let Some((rect, cursor)) = drag.preview {
                 mapping.paint_drag(ui, rect, cursor);
+            } else if drag.released.is_none()
+                && let Some(cursor) = ui.input(|input| input.pointer.hover_pos())
+                && mapping.screen.contains(cursor)
+                && let Some((_, rect)) = front_window(&display.windows, mapping.pixel(cursor))
+            {
+                mapping.paint_window_outline(ui, rect);
             }
             drag.released
         };
