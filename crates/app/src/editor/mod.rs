@@ -143,6 +143,13 @@ impl Editor {
         }
     }
 
+    fn other_recent_colors(&self) -> impl Iterator<Item = Color> + '_ {
+        self.recent_colors
+            .iter()
+            .copied()
+            .filter(|&color| color != self.style.color)
+    }
+
     pub fn ui(&mut self, ui: &mut Ui) {
         if shortcuts::close_pressed(ui) {
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
@@ -186,7 +193,7 @@ impl Editor {
         Panel::top("toolbar")
             .exact_size(toolbar::height(
                 ui.available_width(),
-                self.recent_colors.len(),
+                self.other_recent_colors().count(),
             ))
             .show_separator_line(false)
             .frame(Frame::NONE)

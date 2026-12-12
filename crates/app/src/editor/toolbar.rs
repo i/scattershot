@@ -92,7 +92,7 @@ pub(super) fn color_picker_open(ctx: &Context) -> bool {
 }
 
 pub(super) fn show(editor: &mut Editor, ui: &mut Ui) {
-    let recent = editor.recent_colors.len();
+    let recent = editor.other_recent_colors().count();
     let width = ui.available_width();
     let inline = style_is_inline(width, recent);
     let shapes = matches!(editor.tool, Tool::Outline | Tool::Filled);
@@ -321,6 +321,7 @@ fn colors(editor: &mut Editor, ui: &mut Ui) {
             );
         });
     well.on_hover_text("Color picker");
+    let mut choice = None;
     if changed || pending.is_some() {
         // A picker drag is one color choice, not an undo entry for every sampled color.
         if ui.input(|input| input.pointer.primary_down()) {
@@ -329,7 +330,7 @@ fn colors(editor: &mut Editor, ui: &mut Ui) {
             ui.data_mut(|data| data.remove::<Color32>(pending_id));
             let chosen = Color::rgb(color.r(), color.g(), color.b());
             if chosen != editor.style.color {
-                apply_color(editor, chosen);
+                choice = Some(chosen);
             }
         }
     }
@@ -352,32 +353,29 @@ fn colors(editor: &mut Editor, ui: &mut Ui) {
         }
     }
 
-    let mut clicked = None;
-    for &color in &editor.recent_colors {
+    for color in editor.other_recent_colors() {
         let label = format!(
             "Recent color #{:02X}{:02X}{:02X}",
             color.r, color.g, color.b
         );
-        let response = recent_swatch(ui, &label, color32(color), color == editor.style.color);
+        let response = recent_swatch(ui, &label, color32(color));
         if response.on_hover_text(label).clicked() {
-            clicked = Some(color);
+            choice = Some(color);
         }
     }
-    if let Some(color) = clicked {
+    if let Some(color) = choice {
         apply_color(editor, color);
+        ui.ctx().request_repaint();
     }
 }
 
-fn recent_swatch(ui: &mut Ui, label: &str, color: Color32, selected: bool) -> Response {
+fn recent_swatch(ui: &mut Ui, label: &str, color: Color32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(CELL_SIZE, CELL_SIZE), Sense::click());
-    response
-        .widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), selected, label));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
     let center = rect.center();
     ui.painter().circle(center, 6.5, color, SWATCH_BORDER);
     let ring = if response.has_focus() {
         Some(Stroke::new(2.0, ACCENT))
-    } else if selected {
-        Some(Stroke::new(1.0, ACCENT))
     } else if response.hovered() {
         Some(Stroke::new(1.0, MUTED))
     } else {

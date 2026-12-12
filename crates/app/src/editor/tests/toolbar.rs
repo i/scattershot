@@ -168,8 +168,10 @@ fn toolbar_exposes_the_shape_toggle_only_for_outline_and_filled() {
 }
 
 #[test]
-fn toolbar_picker_remembers_the_chosen_color_and_a_recent_swatch_restyles_the_mark() {
+fn toolbar_hides_the_active_color_but_keeps_other_recent_swatches() {
     let mut harness = harness();
+    let width = crate::editor::minimum_width(f32::INFINITY) + 16.0;
+    harness.set_size(vec2(width, 600.0)).run();
     let initial = harness.state().style.color;
     harness
         .get_by_role_and_label(Role::Button, "Color picker")
@@ -191,7 +193,11 @@ fn toolbar_picker_remembers_the_chosen_color_and_a_recent_swatch_restyles_the_ma
         "Recent color #{:02X}{:02X}{:02X}",
         chosen.r, chosen.g, chosen.b
     );
-    harness.get_by_role_and_label(Role::RadioButton, &recent);
+    assert!(harness.query_by_label(&recent).is_none());
+    assert_eq!(
+        harness.get_by_label("Color picker").rect().center().y,
+        harness.get_by_label("Copy").rect().center().y
+    );
 
     let blue = harness
         .get_by_role_and_label(Role::SpinButton, "B")
@@ -200,6 +206,11 @@ fn toolbar_picker_remembers_the_chosen_color_and_a_recent_swatch_restyles_the_ma
     drag(&mut harness, blue, blue + vec2(80.0, 0.0));
     let other = harness.state().style.color;
     assert_ne!(other, chosen);
+    let other_recent = format!(
+        "Recent color #{:02X}{:02X}{:02X}",
+        other.r, other.g, other.b
+    );
+    assert!(harness.query_by_label(&other_recent).is_none());
     harness.key_press(egui::Key::Escape);
     harness.run();
     assert!(
@@ -214,11 +225,11 @@ fn toolbar_picker_remembers_the_chosen_color_and_a_recent_swatch_restyles_the_ma
     let to = screen(&harness, 180.0, 120.0);
     drag(&mut harness, from, to);
     assert_eq!(harness.state().document.annotations()[0].style.color, other);
-    harness
-        .get_by_role_and_label(Role::RadioButton, &recent)
-        .click();
+    harness.get_by_label(&recent).click();
     harness.run();
     assert_eq!(harness.state().style.color, chosen);
+    assert!(harness.query_by_label(&recent).is_none());
+    harness.get_by_label(&other_recent);
     assert_eq!(
         harness.state().document.annotations()[0].style.color,
         chosen
@@ -256,7 +267,7 @@ fn eyedropper_restyles_the_selected_mark_once_and_cancel_leaves_it_alone() {
         sampled
     );
     assert_eq!(harness.state().style.color, sampled);
-    harness.get_by_role_and_label(Role::RadioButton, "Recent color #1489D6");
+    assert!(harness.query_by_label("Recent color #1489D6").is_none());
 
     harness.get_by_label("Undo").click();
     harness.run();
