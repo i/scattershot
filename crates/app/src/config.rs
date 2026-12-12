@@ -79,6 +79,8 @@ pub(crate) struct EditorKeys {
     pub(crate) filled: Key,
     pub(crate) draw: Key,
     pub(crate) guides: Key,
+    pub(crate) eyedropper: Key,
+    pub(crate) brush_sizes: [Key; 3],
     pub(crate) copy_drag: CopyModifier,
 }
 
@@ -118,6 +120,8 @@ impl Default for EditorKeys {
             filled: Key::F,
             draw: Key::D,
             guides: Key::G,
+            eyedropper: Key::E,
+            brush_sizes: [Key::Num1, Key::Num2, Key::Num3],
             copy_drag: CopyModifier::Command,
         }
     }

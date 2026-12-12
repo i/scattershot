@@ -1,8 +1,8 @@
 use std::sync::LazyLock;
 
 use egui::{
-    Align2, Color32, Context, FontId, Id, KeyboardShortcut, Popup, PopupCloseBehavior, Pos2, Rect,
-    Response, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    Align2, Color32, Context, FontId, Id, Key, KeyboardShortcut, Popup, PopupCloseBehavior, Pos2,
+    Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
 use scattershot_core::Color;
@@ -11,7 +11,7 @@ use super::Editor;
 use super::canvas::color32;
 use super::shortcuts::{COPY_AND_FINISH, REDO, SAVE, UNDO};
 use super::theme::{ACCENT, CORNER_RADIUS, icon_font, semibold};
-use super::tool::{ShapeKind, Tool};
+use super::tool::{BrushSize, ShapeKind, Tool};
 
 const CHROME: Color32 = Color32::from_black_alpha(96);
 
@@ -51,7 +51,7 @@ const TOOLS_SPAN: f32 = Tool::ALL.len() as f32 * CELL_STEP + DIVIDER_STEP;
 
 const COLOR_CONTROLS: usize = if cfg!(target_os = "macos") { 2 } else { 1 };
 
-const STYLES_SPAN: f32 = (COLOR_CONTROLS + SIZES.len()) as f32 * CELL_STEP + DIVIDER_STEP;
+const STYLES_SPAN: f32 = (COLOR_CONTROLS + BrushSize::ALL.len()) as f32 * CELL_STEP + DIVIDER_STEP;
 
 const ACTIONS_SPAN: f32 = 3.0 * CELL_STEP + COPY_WIDTH + CONTROL_SPACING;
 
@@ -70,9 +70,6 @@ const SWATCH_BORDER: Stroke = Stroke {
 };
 
 static COLOR_PICKER_ID: LazyLock<Id> = LazyLock::new(|| Id::unique("editor_color_picker"));
-
-/// Stroke widths on offer, as multiples of the screenshot's default.
-const SIZES: [(&str, f32, f32); 3] = [("S", 0.6, 2.0), ("M", 1.0, 3.0), ("L", 1.6, 4.0)];
 
 fn style_is_inline(width: f32, recent_colors: usize) -> bool {
     width >= INLINE_MIN_WIDTH + recent_colors as f32 * CELL_STEP
@@ -159,18 +156,18 @@ fn show_tool(editor: &mut Editor, ui: &mut Ui, tool: Tool) {
 fn style_controls(editor: &mut Editor, ui: &mut Ui) {
     colors(editor, ui);
     divider(ui);
-    for (label, factor, radius) in SIZES {
-        let size = size_for(editor.default_size, factor);
+    for (preset, key) in BrushSize::ALL.into_iter().zip(editor.keys.brush_sizes) {
+        let size = preset.width(editor.default_size);
         let response = button(
             ui,
             CELL_SIZE,
             Role::Button,
-            label,
+            preset.label,
             Some(editor.style.size == size),
         );
         ui.painter()
-            .circle_filled(response.rect.center(), radius, INK);
-        if response.clicked() {
+            .circle_filled(response.rect.center(), preset.indicator_radius, INK);
+        if hotkey_hint(ui, response, key, preset.label).clicked() {
             editor.set_size(size);
         }
     }
@@ -195,10 +192,6 @@ fn actions(editor: &mut Editor, ui: &mut Ui) {
     if copy_button(ui).clicked() {
         editor.copy();
     }
-}
-
-pub(super) fn size_for(default_size: f32, factor: f32) -> f32 {
-    (default_size * factor).round().max(1.0)
 }
 
 fn button(ui: &mut Ui, width: f32, role: Role, label: &str, selected: Option<bool>) -> Response {
@@ -228,7 +221,7 @@ fn button(ui: &mut Ui, width: f32, role: Role, label: &str, selected: Option<boo
     response
 }
 
-fn tool_button(ui: &mut Ui, tool: Tool, key: egui::Key, selected: bool) -> Response {
+fn tool_button(ui: &mut Ui, tool: Tool, key: Key, selected: bool) -> Response {
     let response = button(ui, CELL_SIZE, Role::Button, tool.label(), Some(selected));
     let center = response.rect.center();
     let (glyph, second) = match tool {
@@ -245,6 +238,10 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: egui::Key, selected: bool) -> Respo
     } else {
         paint_icon(ui, center, glyph, icon_font(17.0, false));
     }
+    hotkey_hint(ui, response, key, tool.label())
+}
+
+fn hotkey_hint(ui: &Ui, response: Response, key: Key, label: &str) -> Response {
     let key = key.name();
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_keyboard_shortcut(key);
@@ -258,7 +255,7 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: egui::Key, selected: bool) -> Respo
         MUTED,
     );
     response.on_hover_ui(|ui| {
-        ui.label(format!("{}  {key}", tool.label()));
+        ui.label(format!("{label}  {key}"));
     })
 }
 
@@ -344,12 +341,15 @@ fn colors(editor: &mut Editor, ui: &mut Ui) {
             icon::EYEDROPPER,
             icon_font(17.0, false),
         );
-        if eyedropper
-            .on_hover_text("Sample a color from the screen")
-            .clicked()
-            && editor.color_sample.is_none()
+        if hotkey_hint(
+            ui,
+            eyedropper,
+            editor.keys.eyedropper,
+            "Sample a color from the screen",
+        )
+        .clicked()
         {
-            editor.color_sample = Some(super::eyedropper::start(ui.ctx()));
+            editor.sample_color(ui.ctx());
         }
     }
 

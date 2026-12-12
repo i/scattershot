@@ -59,3 +59,34 @@ pub(super) enum ShapeKind {
     Rect,
     Ellipse,
 }
+
+#[derive(Clone, Copy)]
+pub(super) struct BrushSize {
+    pub label: &'static str,
+    pub indicator_radius: f32,
+    width_factor: f32,
+}
+
+impl BrushSize {
+    pub const ALL: [Self; 3] = [
+        Self {
+            label: "S",
+            indicator_radius: 2.0,
+            width_factor: 0.6,
+        },
+        Self {
+            label: "M",
+            indicator_radius: 3.0,
+            width_factor: 1.0,
+        },
+        Self {
+            label: "L",
+            indicator_radius: 4.0,
+            width_factor: 1.6,
+        },
+    ];
+
+    pub fn width(self, default_size: f32) -> f32 {
+        (default_size * self.width_factor).round().max(1.0)
+    }
+}

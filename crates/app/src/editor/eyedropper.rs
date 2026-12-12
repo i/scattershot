@@ -6,11 +6,21 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::{NSColor, NSColorSampler, NSColorSpace};
 use scattershot_core::Color;
 
+use super::Editor;
+
+impl Editor {
+    pub(super) fn sample_color(&mut self, ctx: &Context) {
+        if self.color_sample.is_none() {
+            self.color_sample = Some(start(ctx));
+        }
+    }
+}
+
 #[expect(
     unsafe_code,
     reason = "AppKit supplies the sampled color through a block"
 )]
-pub(super) fn start(ctx: &Context) -> Receiver<Option<Color>> {
+fn start(ctx: &Context) -> Receiver<Option<Color>> {
     let _main_thread = MainThreadMarker::new().expect("the eyedropper runs on the main thread");
     let viewport = ctx.viewport_id();
     let ctx = ctx.clone();

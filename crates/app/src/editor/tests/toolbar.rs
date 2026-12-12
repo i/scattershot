@@ -4,7 +4,7 @@ use egui::accesskit::{Role, Toggled};
 use egui::{Key, Shape, vec2};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
-use super::{drag, harness, harness_with_settings, screen};
+use super::{click, drag, harness, harness_with_settings, screen, type_text};
 use crate::config::EditorSettings;
 use crate::editor::Detection;
 use crate::editor::detection::DetectedLayers;
@@ -30,6 +30,7 @@ fn remapped_keys_drive_the_editor_and_appear_on_the_toolbar() {
     settings.keys.arrow = Key::Q;
     settings.keys.guides = Key::J;
     settings.keys.select = Key::K;
+    settings.keys.brush_sizes[0] = Key::X;
     let mut harness = harness_with_settings(Vec::new(), None, settings);
 
     harness.key_press(Key::A);
@@ -71,6 +72,18 @@ fn remapped_keys_drive_the_editor_and_appear_on_the_toolbar() {
     harness.key_press(Key::K);
     harness.run();
     assert_eq!(harness.state().tool, Tool::Select);
+
+    harness.key_press(Key::Num1);
+    harness.run();
+    assert_eq!(
+        harness.get_by_label("M").accesskit_node().toggled(),
+        Some(Toggled::True)
+    );
+    harness.key_press(Key::X);
+    harness.run();
+    let small = harness.get_by_label("S");
+    assert_eq!(small.accesskit_node().toggled(), Some(Toggled::True));
+    assert_key_hint(&harness, small.rect(), "X");
 }
 
 #[test]
@@ -95,21 +108,82 @@ fn toolbar_tools_and_stroke_sizes_share_square_cells_with_inset_keys() {
         assert_eq!(cell.center().y, size_cell.center().y, "{tool:?} is off-row");
 
         let key = tool.shortcut(harness.state().keys).name();
-        let key_bounds = harness.output().shapes.iter().find_map(|clipped| {
-            let Shape::Text(text) = &clipped.shape else {
-                return None;
-            };
-            (text.galley.text() == key && cell.contains(text.pos))
-                .then(|| text.visual_bounding_rect())
-        });
-        let key_bounds = key_bounds.expect("the tool should paint its hotkey");
-        assert!(
-            cell.shrink(1.0).contains_rect(key_bounds)
-                && key_bounds.min.x > cell.center().x
-                && key_bounds.min.y > cell.center().y,
-            "{key} is not inset in the bottom-right of {tool:?}: {key_bounds:?} in {cell:?}"
-        );
+        assert_key_hint(&harness, cell, key);
     }
+}
+
+fn assert_key_hint(
+    harness: &egui_kittest::Harness<'_, crate::editor::Editor>,
+    cell: egui::Rect,
+    key: &str,
+) {
+    let key_bounds = harness.output().shapes.iter().find_map(|clipped| {
+        let Shape::Text(text) = &clipped.shape else {
+            return None;
+        };
+        (text.galley.text() == key && cell.contains(text.pos)).then(|| text.visual_bounding_rect())
+    });
+    let key_bounds = key_bounds.expect("the button should paint its hotkey");
+    assert!(
+        cell.shrink(1.0).contains_rect(key_bounds)
+            && key_bounds.min.x > cell.center().x
+            && key_bounds.min.y > cell.center().y,
+        "{key} is not inset in the bottom-right of {cell:?}"
+    );
+}
+
+#[test]
+fn number_keys_resize_the_selected_stroke_and_choose_the_next_brush_size() {
+    let mut harness = harness();
+    harness.key_press(Key::D);
+    harness.run();
+    let from = screen(&harness, 50.0, 50.0);
+    let to = screen(&harness, 180.0, 120.0);
+    drag(&mut harness, from, to);
+    let sizes = [(Key::Num1, "S"), (Key::Num2, "M"), (Key::Num3, "L")].map(|(key, label)| {
+        harness.key_press(key);
+        harness.run();
+        let button = harness.get_by_role_and_label(Role::Button, label);
+        assert_eq!(button.accesskit_node().toggled(), Some(Toggled::True));
+        assert_key_hint(&harness, button.rect(), key.name());
+        harness.state().document.annotations()[0].style.size
+    });
+    assert!(sizes[0] < sizes[1] && sizes[1] < sizes[2]);
+
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, Key::Num1);
+    harness.run();
+    let from = screen(&harness, 65.0, 100.0);
+    let to = screen(&harness, 185.0, 130.0);
+    drag(&mut harness, from, to);
+    assert_eq!(
+        harness.state().document.annotations()[1].style.size,
+        sizes[2]
+    );
+}
+
+#[test]
+fn the_eyedropper_and_brush_size_keys_leave_inline_text_entry_alone() {
+    let mut harness = harness();
+    harness.key_press(Key::T);
+    harness.run();
+    click(&mut harness, 100.0, 80.0);
+    for (key, text) in [
+        (Key::E, "e"),
+        (Key::Num1, "1"),
+        (Key::Num2, "2"),
+        (Key::Num3, "3"),
+    ] {
+        harness.key_press(key);
+        type_text(&mut harness, text);
+    }
+    harness.key_press(Key::Enter);
+    harness.run();
+
+    let [mark] = harness.state().document.annotations() else {
+        panic!("expected one text mark");
+    };
+    assert!(matches!(&mark.shape, scattershot_core::Shape::Text { text, .. } if text == "e123"));
+    assert_eq!(mark.style.size, harness.state().default_size);
 }
 
 #[test]
@@ -334,9 +408,9 @@ fn assert_eyedropper_beside_swatch(harness: &egui_kittest::Harness<'_, crate::ed
     let well = harness
         .get_by_role_and_label(Role::Button, "Color picker")
         .rect();
-    let eyedropper = harness
-        .get_by_role_and_label(Role::Button, "Eyedropper")
-        .rect();
+    let eyedropper = harness.get_by_role_and_label(Role::Button, "Eyedropper");
+    let eyedropper = eyedropper.rect();
+    assert_key_hint(harness, eyedropper, "E");
     assert_eq!(eyedropper.size(), well.size());
     assert_eq!(eyedropper.center().y, well.center().y);
     assert!((0.0..=4.0).contains(&(eyedropper.left() - well.right())));

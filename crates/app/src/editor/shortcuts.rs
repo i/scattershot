@@ -1,7 +1,7 @@
 use egui::{Event, Key, KeyboardShortcut, Modifiers, Ui};
 
 use super::Editor;
-use super::tool::Tool;
+use super::tool::{BrushSize, Tool};
 
 pub(super) const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 pub(super) const REDO: KeyboardShortcut =
@@ -106,6 +106,17 @@ pub(super) fn handle(editor: &mut Editor, ui: &Ui) {
     for tool in Tool::ALL {
         if consume_unmodified_key(ui, tool.shortcut(editor.keys)) {
             editor.set_tool(tool);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    if consume_unmodified_key(ui, editor.keys.eyedropper) {
+        editor.sample_color(ui.ctx());
+    }
+
+    for (preset, key) in BrushSize::ALL.into_iter().zip(editor.keys.brush_sizes) {
+        if consume_unmodified_key(ui, key) {
+            editor.set_size(preset.width(editor.default_size));
         }
     }
 }

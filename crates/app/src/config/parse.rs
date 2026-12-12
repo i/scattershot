@@ -71,6 +71,10 @@ struct RawEditor {
     filled: Option<Spanned<String>>,
     draw: Option<Spanned<String>>,
     guides: Option<Spanned<String>>,
+    eyedropper: Option<Spanned<String>>,
+    size_small: Option<Spanned<String>>,
+    size_medium: Option<Spanned<String>>,
+    size_large: Option<Spanned<String>>,
     copy_drag: Option<Spanned<String>>,
 }
 
@@ -165,6 +169,7 @@ impl RawEditor {
                     )
                 })?;
         }
+        let [small, medium, large] = &mut keys.brush_sizes;
         let actions = [
             ("select", self.select, &mut keys.select),
             ("text", self.text, &mut keys.text),
@@ -173,8 +178,12 @@ impl RawEditor {
             ("filled", self.filled, &mut keys.filled),
             ("draw", self.draw, &mut keys.draw),
             ("guides", self.guides, &mut keys.guides),
+            ("eyedropper", self.eyedropper, &mut keys.eyedropper),
+            ("size_small", self.size_small, small),
+            ("size_medium", self.size_medium, medium),
+            ("size_large", self.size_large, large),
         ];
-        let mut seen: [Option<(&str, Key, Range<usize>)>; 7] = Default::default();
+        let mut seen: [Option<(&str, Key, Range<usize>)>; 11] = Default::default();
         for (index, (action, input, key)) in actions.into_iter().enumerate() {
             let span = if let Some(input) = input {
                 let name = input.get_ref();

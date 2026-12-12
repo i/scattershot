@@ -41,6 +41,14 @@ pub(super) fn template() -> String {
 # Toggle snapping and alignment guides.
 # guides = "{guides}"
 
+# Sample an onscreen color (macOS).
+# eyedropper = "{eyedropper}"
+
+# Choose the small, medium, or large brush size.
+# size_small = "{size_small}"
+# size_medium = "{size_medium}"
+# size_large = "{size_large}"
+
 # Hold while dragging to drag a copy: "cmd" or "option".
 # copy_drag = "{copy_drag}"
 
@@ -62,6 +70,10 @@ pub(super) fn template() -> String {
         filled = key(keys.filled),
         draw = key(keys.draw),
         guides = key(keys.guides),
+        eyedropper = key(keys.eyedropper),
+        size_small = key(keys.brush_sizes[0]),
+        size_medium = key(keys.brush_sizes[1]),
+        size_large = key(keys.brush_sizes[2]),
         copy_drag = keys.copy_drag.name(),
     )
 }

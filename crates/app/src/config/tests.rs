@@ -27,6 +27,11 @@ fn omitted_settings_preserve_the_standard_shortcuts_and_use_a_home_relative_save
     assert!(!config.take_over_macos_shortcuts);
     assert_eq!(config.editor.keys.arrow, Key::A);
     assert_eq!(config.editor.keys.guides, Key::G);
+    assert_eq!(config.editor.keys.eyedropper, Key::E);
+    assert_eq!(
+        config.editor.keys.brush_sizes,
+        [Key::Num1, Key::Num2, Key::Num3]
+    );
     assert!(!config.editor.save.auto);
     assert_eq!(
         config.editor.save.directory,
@@ -54,6 +59,18 @@ fn copy_drag_defaults_to_command_and_can_be_option() {
 }
 
 #[test]
+fn eyedropper_and_brush_size_shortcuts_can_be_remapped() {
+    let config = file()
+        .parse("[shortcuts.editor]\neyedropper = 'p'\nsize_small = '6'\nsize_medium = '7'\nsize_large = '8'")
+        .unwrap();
+    assert_eq!(config.editor.keys.eyedropper, Key::P);
+    assert_eq!(
+        config.editor.keys.brush_sizes,
+        [Key::Num6, Key::Num7, Key::Num8]
+    );
+}
+
+#[test]
 fn capture_accepts_a_single_hotkey_or_a_list() {
     let config = file()
         .parse("[shortcuts]\ncapture = 'cmd+shift+4'")
@@ -76,6 +93,16 @@ fn invalid_settings_name_the_file_line_and_problem() {
     for (text, line, parts) in [
         ("[shortcuts]\ncaputre = 'x'", 2, &["caputre"][..]),
         ("[shortcuts.editor]\narrow = 'v'", 2, &["arrow", "select"]),
+        (
+            "[shortcuts.editor]\nsize_small = 'e'",
+            2,
+            &["size_small", "eyedropper"],
+        ),
+        (
+            "[shortcuts.editor]\narrow = '2'",
+            2,
+            &["arrow", "size_medium"],
+        ),
         (
             "[shortcuts.editor]\nlayers = 'l'",
             2,
@@ -156,7 +183,10 @@ fn the_template_parses_to_the_defaults_with_or_without_comments() {
         .collect();
     let values = toml::from_str::<toml::Table>(&uncommented).unwrap();
     assert_eq!(values["shortcuts"].as_table().unwrap().len(), 3);
-    assert_eq!(values["shortcuts"]["editor"].as_table().unwrap().len(), 8);
+    let editor = values["shortcuts"]["editor"].as_table().unwrap();
+    for key in ["eyedropper", "size_small", "size_medium", "size_large"] {
+        assert!(editor.contains_key(key), "missing {key} in the template");
+    }
     assert_eq!(values["capture"].as_table().unwrap().len(), 1);
     assert_eq!(values["save"].as_table().unwrap().len(), 2);
     assert_eq!(file.parse(&uncommented).unwrap(), defaults);

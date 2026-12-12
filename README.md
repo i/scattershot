@@ -83,7 +83,7 @@ Pink lines show when the thing you drag lines up with something nearby, or when 
 
 Draw arrows, text, boxes, ovals, and scribbles to point at things. They go on the after picture.
 
-On macOS, click the eyedropper next to the color swatch and pick a color anywhere on screen.
+On macOS, press **E** or click the eyedropper next to the color swatch to sample a color anywhere on screen.
 
 ## Keyboard shortcuts
 
@@ -95,6 +95,8 @@ On macOS, click the eyedropper next to the color swatch and pick a color anywher
 | `R` | Box or oval outline |
 | `F` | Filled box or oval |
 | `D` | Draw |
+| `E` | Sample a color from the screen (macOS) |
+| `1` / `2` / `3` | Small / medium / large brush size |
 | `G` | Guides on or off |
 | `⌘`-drag | Drag a copy |
 | `⌘C` / `⌘V` | Copy / paste picked layers |
