@@ -395,6 +395,8 @@ fn desktop() -> DisplayCapture {
     let size = points([image.width, image.height]);
     DisplayCapture {
         origin: Point::default(),
+        #[cfg(target_os = "linux")]
+        output: None,
         size: Size::new(size.x, size.y),
         scale: SCALE,
         image,

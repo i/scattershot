@@ -67,7 +67,9 @@ impl Chain {
         depth: &mut Option<usize>,
         step: isize,
     ) -> Option<Rect> {
-        let window = self.window?;
+        let Some(window) = self.window else {
+            return Some(bounds(display));
+        };
         let max_depth = 1 + self.region_count;
         let current = depth
             .unwrap_or(1)

@@ -49,6 +49,14 @@ impl Overrides {
 }
 
 pub fn run(hotkey: Option<HotKey>, out: Option<PathBuf>) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if capture::linux::is_wayland() {
+        return Err(
+            "bind `scattershot capture` in your Wayland compositor instead of running the daemon"
+                .into(),
+        );
+    }
+
     let file = ConfigFile::for_user()?;
     #[cfg(target_os = "macos")]
     let config_path = file.path().to_path_buf();
@@ -59,6 +67,7 @@ pub fn run(hotkey: Option<HotKey>, out: Option<PathBuf>) -> Result<(), String> {
         Box::new(move |creation| {
             let ctx = &creation.egui_ctx;
             capture_session::configure_context(ctx);
+            #[cfg(target_os = "macos")]
             capture::request_permission();
             #[cfg(target_os = "macos")]
             quit_event::install();
@@ -105,7 +114,7 @@ pub fn run(hotkey: Option<HotKey>, out: Option<PathBuf>) -> Result<(), String> {
                 bindings,
                 overrides,
                 pressed,
-                session: Session::new(config.editor),
+                session: Session::new(config.editor, Some(creation)),
                 #[cfg(target_os = "macos")]
                 menu_bar,
                 #[cfg(target_os = "macos")]

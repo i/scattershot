@@ -10,9 +10,9 @@
 
 ## Installation
 
-Needs macOS 14 or newer.
+### macOS
 
-### Homebrew
+Needs macOS 14 or newer. Install with Homebrew:
 
 ```sh
 brew install --cask i/tap/scattershot
@@ -26,7 +26,7 @@ brew update && brew upgrade --cask scattershot
 
 ### From source
 
-Needs [Rust](https://rustup.rs) and the Xcode Command Line Tools. The first build installs the Rust version the repo pins.
+Install [Rust](https://rustup.rs). On macOS, install the Xcode Command Line Tools. On Linux, install a C toolchain, `pkg-config`, Wayland headers and libxkbcommon headers (`build-essential pkg-config libwayland-dev libxkbcommon-dev` on Debian and Ubuntu).
 
 ```sh
 git clone https://github.com/i/scattershot
@@ -34,13 +34,15 @@ cd scattershot
 cargo install --locked --path crates/app
 ```
 
-This installs the `scattershot` command, not the app. Start it with `scattershot daemon` and leave that terminal open. It doesn't start at login, and macOS asks for Screen Recording permission for your terminal instead of for Scattershot.
+On macOS this installs the command, not the app bundle. On Linux, capture works on X11, Hyprland, and KDE Plasma. Install `grim` for Hyprland, `spectacle` and `kscreen` for KDE Plasma on Wayland, or libxkbcommon's X11 support for X11 (`libxkbcommon-x11-0` on Debian and Ubuntu). Install Tesseract with English language data to edit text found in screenshots.
 
 ## Usage
 
-Start Scattershot with `open -a Scattershot`. It runs in the background, with an icon in the menu bar, and starts again by itself every time you log in. To stop that, click the menu bar icon and uncheck **Open at Login**. If you quit Scattershot, open it again from Applications.
+### Start capture
 
-The first time, macOS asks to let Scattershot record the screen:
+**macOS:** Start Scattershot with `open -a Scattershot` after installing with Homebrew. It runs in the menu bar and starts again when you log in. To stop that, uncheck **Open at Login** in the menu. If you built from source, run `scattershot daemon` instead and leave that terminal open.
+
+The first time, macOS asks to let Scattershot record the screen (for a source build, grant permission to your terminal instead):
 
 1. Open **System Settings → Privacy & Security → Screen Recording**.
 2. Turn on **Scattershot**.
@@ -48,12 +50,30 @@ The first time, macOS asks to let Scattershot record the screen:
 
 You only do this once. Updates keep the permission.
 
+**Hyprland:** Run `scattershot capture` or bind it in your Hyprland config. With Lua:
+
+```lua
+hl.bind("SUPER + SHIFT + 2", hl.dsp.exec_cmd("scattershot capture"))
+```
+
+With `hyprland.conf`:
+
+```ini
+bind = SUPER SHIFT, 2, exec, scattershot capture
+```
+
+Use the full path to `scattershot` if Cargo's bin directory isn't on Hyprland's `PATH`.
+
+**KDE Plasma (Wayland):** Run `scattershot capture` or bind it to a custom shortcut in **System Settings → Keyboard → Shortcuts**. Drag to crop, or press **Space** and click to capture a display. Click-to-capture a window isn't available on KDE Wayland. On mixed-scale displays, Spectacle resizes the captures to a shared pixel scale.
+
+**X11:** Run `scattershot daemon` and press **Ctrl+Shift+2**, or bind `scattershot capture` in your desktop's shortcut settings. The daemon uses the capture shortcuts in `scattershot config`.
+
 ### Taking a screenshot
 
-1. Press **⌘⇧2**. The screen freezes.
+1. Press the capture shortcut. The screen freezes.
 2. Click the outlined window to capture it, or drag a box around the part you want. To pick a smaller part of a window, press **Space**, scroll, then click.
 3. The editor opens. Change the screenshot until it looks the way you want.
-4. Press **⌘↵**. The before-and-after picture and a written list of the changes are copied. Paste them wherever you need them.
+4. Press **⌘↵** (**Ctrl+Enter** on Linux) to copy the picture and its list of changes.
 
 Already have a PNG? Run `scattershot edit shot.png`.
 
@@ -87,6 +107,8 @@ On macOS, press **E** or click the eyedropper next to the color swatch to sample
 
 ## Keyboard shortcuts
 
+On Linux, use **Ctrl** wherever the table shows **⌘**.
+
 | Key | What it does |
 | --- | --- |
 | `V` | Pick and move |
@@ -107,7 +129,7 @@ On macOS, press **E** or click the eyedropper next to the color swatch to sample
 
 ## Settings
 
-Run `scattershot config`. Your settings file opens in your text editor. Every setting is in it with a short note. Remove the `#` at the start of a line to change that setting. Scattershot picks up changes when you save the file.
+Run `scattershot config`. Your settings file opens in your text editor. Remove the `#` at the start of a line to change that setting. The daemon picks up changes when you save the file.
 
 To use **⌘⇧4** for Scattershot instead of the Mac screenshot tool:
 
@@ -126,21 +148,21 @@ To drag copies with **⌥** instead of **⌘**:
 copy_drag = "option"
 ```
 
-**⌘↵** does not write any files. **⌘S** saves a timestamped PNG directly in `~/Pictures/Scattershot`. The PNG's `Description` metadata contains the Markdown prompt. On macOS, copied PNGs also embed the prompt, and the clipboard offers it as plain text. Choose **Open Screenshots Folder…** from the menu bar icon to open your save folder in Finder. To save every time you press **⌘↵** too:
+**⌘↵** does not write any files. **⌘S** saves a timestamped PNG directly in `~/Pictures/Scattershot`. The PNG's `Description` metadata contains the Markdown prompt. On macOS and Linux, copied PNGs also embed the prompt, and the clipboard offers it as plain text. On macOS, choose **Open Screenshots Folder…** from the menu bar icon to open your save folder in Finder. To save every time you copy:
 
 ```toml
 [save]
 auto = true
 ```
 
-To turn off the screenshot sound:
+To turn off the screenshot sound on macOS:
 
 ```toml
 [capture]
 sound = false
 ```
 
-Something not working? Look in `~/Library/Logs/Scattershot.log`.
+If capture fails, check the command's terminal output. For the macOS app bundle, look in `~/Library/Logs/Scattershot.log`.
 
 ## Development
 

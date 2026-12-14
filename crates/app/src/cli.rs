@@ -60,6 +60,11 @@ pub enum Command {
     #[cfg(target_os = "macos")]
     #[command(name = crate::ocr::COMMAND, hide = true)]
     RecognizeText,
+
+    /// Serve a clipboard selection until another application replaces it.
+    #[cfg(target_os = "linux")]
+    #[command(name = crate::clipboard::COMMAND, hide = true)]
+    ServeClipboard,
 }
 
 #[cfg(test)]

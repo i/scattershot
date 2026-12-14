@@ -1,5 +1,8 @@
 mod overlay;
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 #[cfg(target_os = "macos")]
 #[path = "capture_session/macos.rs"]
 mod platform;
@@ -29,6 +32,11 @@ use overlay::{Overlay, repaint_hidden_root};
 
 pub fn run(settings: EditorSettings) -> Result<(), String> {
     let capture = capture::grab().map_err(|error| error.to_string())?;
+    #[cfg(target_os = "linux")]
+    if capture::linux::is_wayland() {
+        return linux::run_wayland(capture, settings);
+    }
+
     let mut result = Ok(());
     eframe::run_native(
         "Scattershot",
@@ -37,7 +45,7 @@ pub fn run(settings: EditorSettings) -> Result<(), String> {
             configure_context(&creation.egui_ctx);
             Ok(Box::new(OneShot {
                 initial_capture: Some(capture),
-                session: Session::new(settings),
+                session: Session::new(settings, Some(creation)),
                 result: &mut result,
             }))
         }),
@@ -98,6 +106,7 @@ pub(crate) fn configure_context(ctx: &Context) {
 struct CaptureDisplay {
     origin: Point,
     scale: f32,
+    size: Vec2,
 }
 
 struct EditorScreen {
@@ -137,9 +146,10 @@ fn editor_viewport(
         || screen.as_ref().map_or(1.0, |screen| screen.scale),
         |display| display.scale,
     );
-    let visible_size = screen
-        .as_ref()
-        .map_or(vec2(1440.0, 960.0), |screen| screen.visible_size);
+    let visible_size = screen.as_ref().map_or_else(
+        || display.map_or(vec2(1440.0, 960.0), |display| display.size),
+        |screen| screen.visible_size,
+    );
     let (size, minimum, _) = editor_window_size(
         vec2(screenshot.width as f32, screenshot.height as f32),
         scale,
@@ -202,6 +212,8 @@ pub(crate) struct Session {
     overlay: Option<Overlay>,
     editors: Vec<EditorWindow>,
     settings: EditorSettings,
+    #[cfg(target_os = "linux")]
+    root_window: Option<Arc<winit::window::Window>>,
     next_editor: u64,
     regular_policy: bool,
     /// Loaded at the first capture that plays it.
@@ -209,11 +221,18 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(crate) fn new(settings: EditorSettings) -> Self {
+    pub(crate) fn new(
+        settings: EditorSettings,
+        _creation: Option<&eframe::CreationContext<'_>>,
+    ) -> Self {
         Self {
             overlay: None,
             editors: Vec::new(),
             settings,
+            #[cfg(target_os = "linux")]
+            root_window: _creation
+                .and_then(eframe::CreationContext::winit_window)
+                .cloned(),
             next_editor: 0,
             regular_policy: false,
             capture_sound: None,
@@ -236,7 +255,16 @@ impl Session {
         if let Some(overlay) = &mut self.overlay {
             overlay.raise();
         } else {
-            self.overlay = Some(Overlay::new(grab()?));
+            let capture = grab()?;
+            #[cfg(target_os = "linux")]
+            let (capture, monitors) = if let Some(root) = &self.root_window {
+                linux::match_monitors(capture, root, false)?
+            } else {
+                (capture, Vec::new())
+            };
+            #[cfg(not(target_os = "linux"))]
+            let monitors = [];
+            self.overlay = Some(Overlay::new(capture, &monitors, false));
         }
         Ok(())
     }

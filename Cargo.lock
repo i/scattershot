@@ -3141,9 +3141,12 @@ dependencies = [
  "serde",
  "serde_json",
  "signal-hook",
+ "tempfile",
  "toml",
  "tray-icon",
  "winit",
+ "wl-clipboard-rs",
+ "x11rb",
 ]
 
 [[package]]

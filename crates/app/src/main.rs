@@ -38,6 +38,8 @@ fn main() -> ExitCode {
         Command::Daemon { hotkey, out } => report(daemon::run(hotkey, out)),
         #[cfg(target_os = "macos")]
         Command::RecognizeText => report(ocr::serve()),
+        #[cfg(target_os = "linux")]
+        Command::ServeClipboard => report(clipboard::serve()),
         Command::Config {
             path,
             check,

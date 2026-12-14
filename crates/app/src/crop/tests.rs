@@ -23,6 +23,8 @@ fn display(pixel: impl Fn(u32, u32) -> [u8; 4] + Copy) -> DisplayCapture {
         .collect();
     DisplayCapture {
         origin: Point::default(),
+        #[cfg(target_os = "linux")]
+        output: None,
         size: Size::new(WIDTH as f32 / SCALE, HEIGHT as f32 / SCALE),
         scale: SCALE,
         image: Screenshot {
@@ -233,6 +235,24 @@ fn crop_space_toggles_window_mode_and_click_takes_frontmost_window() {
         release(&mut harness, at, modifiers);
         assert_crop(&mut harness, rect(40.0, 20.0, 320.0, 200.0), copy);
     }
+}
+
+#[test]
+fn crop_space_selects_a_display_without_window_geometry() {
+    let mut display = display(|x, y| [x as u8, y as u8, 0, 255]);
+    display.windows.clear();
+    let mut harness = harness_with(display);
+    let at = [180.0, 110.0];
+    move_to(&mut harness, at, Modifiers::NONE);
+    key(&mut harness, Key::Space, true, Modifiers::NONE);
+    key(&mut harness, Key::Space, false, Modifiers::NONE);
+    start(&mut harness, at);
+    release(&mut harness, at, Modifiers::NONE);
+    assert_crop(
+        &mut harness,
+        rect(0.0, 0.0, WIDTH as f32, HEIGHT as f32),
+        false,
+    );
 }
 
 #[test]

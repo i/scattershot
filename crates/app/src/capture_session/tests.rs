@@ -15,6 +15,8 @@ fn frozen_screen() -> Result<Capture, CaptureError> {
             scale: 1.0,
             image: screenshot(),
             windows: Vec::new(),
+            #[cfg(target_os = "linux")]
+            output: None,
         }],
     })
 }
@@ -30,13 +32,14 @@ fn screenshot() -> Screenshot {
 
 #[test]
 fn capture_session_ignores_reentry_until_crop_finishes_but_not_while_editors_are_open() {
-    let mut session = Session::new(EditorSettings::for_test(std::env::temp_dir()));
+    let mut session = Session::new(EditorSettings::for_test(std::env::temp_dir()), None);
     session.start(frozen_screen).unwrap();
     session
         .start(|| panic!("an active overlay must not be recaptured"))
         .unwrap();
     let display = CaptureDisplay {
         origin: Point::default(),
+        size: vec2(1.0, 1.0),
         scale: 2.0,
     };
     session

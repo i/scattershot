@@ -26,8 +26,15 @@ toml.workspace = true
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(not(any(target_os = "macos", target_os = "linux")))'.dependencies]
 arboard.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+serde_json.workspace = true
+tempfile = "3"
+wl-clipboard-rs = "0.9.5"
+winit = { version = "0.30", default-features = false }
+x11rb = { version = "0.13", features = ["randr"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 plist = "1"
