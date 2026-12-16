@@ -12,8 +12,6 @@ pub use macos::SystemClipboard;
 #[cfg(not(target_os = "macos"))]
 pub use other::SystemClipboard;
 
-pub const COPIES_PROMPT: bool = cfg!(target_os = "macos");
-
 #[derive(Debug)]
 pub struct ClipboardError(String);
 

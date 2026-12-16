@@ -9,7 +9,7 @@ use scattershot_core::Color;
 
 use super::Editor;
 use super::canvas::color32;
-use super::shortcuts::{COPY_AND_FINISH, REDO, SAVE, UNDO};
+use super::shortcuts::{COPY_AND_FINISH, COPY_PROMPT, REDO, SAVE, UNDO};
 use super::theme::{ACCENT, CORNER_RADIUS, icon_font, semibold};
 use super::tool::{BrushSize, ShapeKind, Tool};
 
@@ -429,8 +429,12 @@ fn copy_button(ui: &mut Ui) -> Response {
     );
     response.on_hover_ui(|ui| {
         ui.label(format!(
-            "Copy  {}",
+            "Copy image  {}",
             ui.ctx().format_shortcut(&COPY_AND_FINISH)
+        ));
+        ui.label(format!(
+            "Copy list of changes as text  {}",
+            ui.ctx().format_shortcut(&COPY_PROMPT)
         ));
     })
 }

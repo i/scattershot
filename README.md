@@ -53,7 +53,7 @@ You only do this once. Updates keep the permission.
 1. Press **⌘⇧2**. The screen freezes.
 2. Click the outlined window to capture it, or drag a box around the part you want. To pick a smaller part of a window, press **Space**, scroll, then click.
 3. The editor opens. Change the screenshot until it looks the way you want.
-4. Press **⌘↵**. The before-and-after picture and a written list of the changes are copied. Paste them wherever you need them.
+4. Press **⌘↵** to copy the before-and-after picture. Paste it where you need it. To include the written list of changes, go back to the editor, press **⌘⇧↵**, then paste the text.
 
 Already have a PNG? Run `scattershot edit shot.png`.
 
@@ -101,8 +101,9 @@ On macOS, press **E** or click the eyedropper next to the color swatch to sample
 | `⌘`-drag | Drag a copy |
 | `⌘C` / `⌘V` | Copy / paste picked layers |
 | `⌘Z` / `⌘⇧Z` | Undo / redo |
-| `⌘↵` | Copy the picture and the list of changes |
-| `⌘S` | Save the picture and the list of changes to a folder |
+| `⌘↵` | Copy the picture |
+| `⌘⇧↵` | Copy the list of changes as plain text |
+| `⌘S` | Save the picture with the list of changes embedded in the PNG |
 | `⌘W` | Close the editor window without saving |
 
 ## Settings
@@ -126,7 +127,7 @@ To drag copies with **⌥** instead of **⌘**:
 copy_drag = "option"
 ```
 
-**⌘↵** does not write any files. **⌘S** saves a timestamped PNG directly in `~/Pictures/Scattershot`. The PNG's `Description` metadata contains the Markdown prompt. On macOS, copied PNGs also embed the prompt, and the clipboard offers it as plain text. Choose **Open Screenshots Folder…** from the menu bar icon to open your save folder in Finder. To save every time you press **⌘↵** too:
+**⌘↵** does not write any files. **⌘S** saves a timestamped PNG directly in `~/Pictures/Scattershot`. The PNG's `Description` metadata contains the Markdown prompt. On macOS, copied PNGs also embed the prompt, but the clipboard offers only the image so apps won't paste text instead. Choose **Open Screenshots Folder…** from the menu bar icon to open your save folder in Finder. To save every time you press **⌘↵** too:
 
 ```toml
 [save]

@@ -6,7 +6,7 @@ use scattershot_render::Pixmap;
 
 use super::tool::Tool;
 use super::{Detection, Editor, Selection, layers};
-use crate::clipboard::{COPIES_PROMPT, ClipboardError, SystemClipboard};
+use crate::clipboard::{ClipboardError, SystemClipboard};
 use crate::export;
 
 impl Editor {
@@ -133,6 +133,12 @@ impl Editor {
         self.copy_ephemeral(&annotated);
     }
 
+    pub(super) fn copy_prompt(&mut self, ctx: &egui::Context) {
+        self.finish_pending();
+        ctx.copy_text(export::copy_prompt(&self.document));
+        self.status = "Copied the list of changes as text.".into();
+    }
+
     pub(super) fn save(&mut self) {
         self.finish_pending();
         let annotated = export::render(&self.screenshot, &self.document);
@@ -157,15 +163,8 @@ impl Editor {
         let stdout_result = writeln!(std::io::stdout().lock(), "{prompt}");
         let clipboard_result = self.copy_to_clipboard(annotated, prompt);
         self.status = match (image, clipboard_result) {
-            (None, Ok(())) if COPIES_PROMPT => "Copied the annotated image and the prompt.".into(),
             (None, Ok(())) => "Copied the annotated image.".into(),
             (None, Err(error)) => format!("Could not copy: {error}."),
-            (Some(image), Ok(())) if COPIES_PROMPT => {
-                format!(
-                    "Saved to {}, and copied the image and prompt.",
-                    image.display()
-                )
-            }
             (Some(image), Ok(())) => {
                 format!("Saved to {}, and copied the image.", image.display())
             }
@@ -174,9 +173,9 @@ impl Editor {
             }
         };
         match stdout_result {
-            Ok(()) if !COPIES_PROMPT => self
-                .status
-                .push_str(" The prompt was printed to stdout only."),
+            Ok(()) if !cfg!(target_os = "macos") => {
+                self.status.push_str(" The prompt was printed to stdout.")
+            }
             Ok(()) => {}
             Err(error) => self
                 .status

@@ -8,6 +8,8 @@ pub(super) const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
 pub(super) const COPY_AND_FINISH: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter);
+pub(super) const COPY_PROMPT: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Enter);
 pub(super) const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 const COPY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::C);
 const PASTE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::V);
@@ -45,7 +47,9 @@ pub(super) fn handle(editor: &mut Editor, ui: &Ui) {
     }
 
     let editing_text = editor.text_entry.is_some() || ui.text_edit_focused();
-    if ui.input_mut(|input| input.consume_shortcut(&COPY_AND_FINISH)) {
+    if ui.input_mut(|input| input.consume_shortcut(&COPY_PROMPT)) {
+        editor.copy_prompt(ui.ctx());
+    } else if ui.input_mut(|input| input.consume_shortcut(&COPY_AND_FINISH)) {
         editor.copy();
     }
     if ui.input_mut(|input| input.consume_shortcut(&SAVE)) {

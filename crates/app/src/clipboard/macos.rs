@@ -1,9 +1,7 @@
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_app_kit::{
-    NSPasteboard, NSPasteboardItem, NSPasteboardType, NSPasteboardTypePNG, NSPasteboardTypeString,
-};
-use objc2_foundation::{NSArray, NSData, NSString};
+use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardType, NSPasteboardTypePNG};
+use objc2_foundation::{NSArray, NSData};
 use scattershot_render::Pixmap;
 
 use super::ClipboardError;
@@ -31,33 +29,26 @@ fn write(
     export::write_png(&mut png, annotated, prompt)
         .map_err(|error| ClipboardError(format!("could not encode the annotated PNG: {error}")))?;
     let item = NSPasteboardItem::new();
-    let (png_type, string_type) = pasteboard_types();
-    if !item.setData_forType(&NSData::from_vec(png), png_type) {
+    // Some paste targets prefer plain text even when the image is listed first.
+    if !item.setData_forType(&NSData::from_vec(png), png_type()) {
         return Err(ClipboardError("could not prepare the clipboard PNG".into()));
-    }
-    if !item.setString_forType(&NSString::from_str(prompt), string_type) {
-        return Err(ClipboardError(
-            "could not prepare the clipboard prompt".into(),
-        ));
     }
 
     let items = NSArray::from_slice(&[ProtocolObject::from_ref(&*item)]);
     pasteboard.clearContents();
     if !pasteboard.writeObjects(&items) {
-        return Err(ClipboardError(
-            "the pasteboard rejected the image and prompt".into(),
-        ));
+        return Err(ClipboardError("the pasteboard rejected the image".into()));
     }
     Ok(())
 }
 
 #[expect(
     unsafe_code,
-    reason = "AppKit exposes pasteboard types as foreign statics"
+    reason = "AppKit exposes the PNG pasteboard type as a foreign static"
 )]
-fn pasteboard_types() -> (&'static NSPasteboardType, &'static NSPasteboardType) {
-    // SAFETY: AppKit defines both types as immutable, process-lifetime NSString objects.
-    unsafe { (NSPasteboardTypePNG, NSPasteboardTypeString) }
+fn png_type() -> &'static NSPasteboardType {
+    // SAFETY: AppKit defines this as an immutable, process-lifetime NSString.
+    unsafe { NSPasteboardTypePNG }
 }
 
 #[cfg(test)]
@@ -83,7 +74,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_one_item_with_the_prompt_in_png_metadata_and_as_text() {
+    fn offers_only_the_png_to_paste_targets_and_embeds_the_prompt() {
         autoreleasepool(|_| {
             let pasteboard = PrivatePasteboard(NSPasteboard::pasteboardWithUniqueName());
             let document = Document::new(17, 11);
@@ -94,8 +85,8 @@ mod tests {
             let items = pasteboard.0.pasteboardItems().unwrap();
             assert_eq!(items.count(), 1);
             let item = items.firstObject().unwrap();
-            let (png_type, string_type) = pasteboard_types();
-            let png = item.dataForType(png_type).unwrap().to_vec();
+            assert_eq!(item.types().count(), 1);
+            let png = item.dataForType(png_type()).unwrap().to_vec();
             let decoded = Pixmap::decode_png(&png).unwrap();
             assert_eq!(decoded.width(), annotated.width());
             assert_eq!(decoded.height(), annotated.height());
@@ -109,7 +100,6 @@ mod tests {
                 .find(|chunk| chunk.keyword == "Description")
                 .expect("clipboard PNG contains the prompt");
             assert_eq!(description.get_text().unwrap(), prompt);
-            assert_eq!(item.stringForType(string_type).unwrap().to_string(), prompt);
         });
     }
 }

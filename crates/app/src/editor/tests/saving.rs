@@ -75,7 +75,7 @@ fn command_w_closes_only_the_editor_without_saving_or_copying() {
 }
 
 #[test]
-fn copying_with_auto_save_writes_one_png_and_copies_the_prompt() {
+fn copying_with_auto_save_writes_one_png_and_includes_its_path_in_the_prompt() {
     let fixture = Fixture::new("auto-save");
     let output = fixture.output();
     let mut settings = EditorSettings::for_test(output.clone());
@@ -116,6 +116,35 @@ fn copying_is_ephemeral_by_default() {
             .as_ref()
             .is_some_and(|prompt| !prompt.is_empty())
     );
+}
+
+#[test]
+fn command_shift_enter_copies_the_current_note_as_text_without_saving_an_image() {
+    let fixture = Fixture::new("copy-prompt");
+    let mut settings = EditorSettings::for_test(fixture.output());
+    settings.save.auto = true;
+    let mut harness = harness_with_settings(Vec::new(), None, settings);
+    harness.state_mut().copied_prompt = Some(String::new());
+    harness.key_press(Key::T);
+    harness.run();
+    click(&mut harness, 100.0, 80.0);
+    type_text(&mut harness, "Move the button left");
+
+    harness.event(Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND.plus(Modifiers::SHIFT),
+    });
+    harness.step();
+
+    let commands = &harness.output().platform_output.commands;
+    assert!(commands.iter().any(|command| {
+        matches!(command, egui::OutputCommand::CopyText(text) if text.contains("Move the button left"))
+    }));
+    assert_eq!(harness.state().copied_prompt.as_deref(), Some(""));
+    assert!(!fixture.output().exists());
 }
 
 #[test]
