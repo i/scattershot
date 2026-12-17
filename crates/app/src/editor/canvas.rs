@@ -3,7 +3,7 @@
 
 use egui::{
     Align2, Color32, Context, FontId, Painter, Pos2, Rect, Shape as EguiShape, Stroke, StrokeKind,
-    vec2,
+    pos2, vec2,
 };
 use scattershot_core::{Annotation, Color, Point, Shape, arrow_geometry, smooth_stroke};
 
@@ -25,22 +25,28 @@ const GUIDE_COLOR: Color32 = Color32::from_rgb(255, 46, 154);
 impl Editor {
     pub(super) fn paint(&mut self, ctx: &Context, painter: &Painter, hover: Option<Point>) {
         let view = self.viewport.view();
-        let image =
-            scattershot_core::Rect::from_origin_size(Point::default(), self.document.size());
+        let frame = view.rect_to_screen(self.document.frame());
         painter.rect(
-            view.rect_to_screen(image),
+            frame,
             0.0,
             Color32::from_gray(24),
             Stroke::new(1.0, Color32::from_white_alpha(50)),
             StrokeKind::Outside,
         );
+        let clipped;
+        let painter = if self.document.crop().is_some() {
+            clipped = painter.with_clip_rect(frame);
+            &clipped
+        } else {
+            painter
+        };
         let resizing = match &self.gesture {
             Some(ActiveGesture::Layer(drag)) => drag.resize_original(),
             _ => None,
         };
         let select = self.tool == Tool::Select;
         let mut layer_hover = if select && self.gesture.is_none() {
-            hover
+            hover.filter(|&point| self.document.frame().contains(point))
         } else {
             None
         };
@@ -103,6 +109,9 @@ impl Editor {
                 );
             }
         }
+        if let Some(ActiveGesture::Crop { bounds, .. }) = self.gesture {
+            paint_crop(painter, frame, view.rect_to_screen(bounds));
+        }
     }
 
     fn paint_layer_selection(
@@ -146,6 +155,23 @@ impl Editor {
             );
         }
     }
+}
+
+fn paint_crop(painter: &Painter, image: Rect, crop: Rect) {
+    for outside in [
+        Rect::from_min_max(image.min, pos2(image.right(), crop.top())),
+        Rect::from_min_max(pos2(image.left(), crop.bottom()), image.max),
+        Rect::from_min_max(pos2(image.left(), crop.top()), crop.left_bottom()),
+        Rect::from_min_max(crop.right_top(), pos2(image.right(), crop.bottom())),
+    ] {
+        painter.rect_filled(outside, 0.0, Color32::from_black_alpha(140));
+    }
+    painter.rect_stroke(
+        crop,
+        0.0,
+        Stroke::new(1.0, Color32::WHITE),
+        StrokeKind::Inside,
+    );
 }
 
 fn paint_guides(painter: &Painter, view: View, guides: &GuideLines) {

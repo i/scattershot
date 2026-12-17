@@ -76,6 +76,15 @@ impl Editor {
                 self.gesture = None;
                 let additive = ctx.input(release_modifiers).shift;
                 self.select_in_marquee(bounds, anchor, additive);
+            } else if let Some(ActiveGesture::Crop { bounds, .. }) = self.gesture {
+                self.gesture = None;
+                if bounds.width() > 0.0 && bounds.height() > 0.0 && bounds != self.document.frame()
+                {
+                    self.history.record(&self.document);
+                    self.document.set_crop(bounds);
+                    self.history.settle(&self.document);
+                    self.set_tool(Tool::Select);
+                }
             } else {
                 self.finish_drag();
             }
@@ -86,6 +95,20 @@ impl Editor {
 
     fn begin_drag(&mut self, ctx: &Context, press: Point, pointer: Point) {
         self.finish_text_entry();
+        let frame = self.document.frame();
+        if self.tool == Tool::Crop {
+            if frame.contains(press) {
+                let anchor = press.rounded();
+                self.gesture = Some(ActiveGesture::Crop {
+                    anchor,
+                    bounds: Rect::from_corners(anchor, anchor),
+                });
+            }
+            return;
+        }
+        if self.document.crop().is_some() && !frame.contains(press) {
+            return;
+        }
         if self.tool != Tool::Draw
             && let Some((id, handle)) = self.grabbed_handle(press)
         {
@@ -134,9 +157,8 @@ impl Editor {
             return;
         }
 
-        let image = self.document.size();
-        let press = gesture::clamp_to_image(press, image);
-        let pointer = gesture::clamp_to_image(pointer, image);
+        let press = gesture::clamp_to_frame(press, frame);
+        let pointer = gesture::clamp_to_frame(pointer, frame);
         let shape = match self.tool {
             Tool::Arrow => Shape::Arrow {
                 from: press,
@@ -153,7 +175,9 @@ impl Editor {
             Tool::Draw => Shape::Stroke {
                 points: vec![press],
             },
-            Tool::Select | Tool::Text => unreachable!("these tools do not draw on drag"),
+            Tool::Select | Tool::Text | Tool::Crop => {
+                unreachable!("these tools do not draw on drag")
+            }
         };
 
         self.history.record(&self.document);
@@ -168,7 +192,7 @@ impl Editor {
                 id,
                 spacing: self.viewport.view().length_to_image(STROKE_SAMPLE_SPACING),
             },
-            Tool::Select | Tool::Text => unreachable!("these tools do not draw"),
+            Tool::Select | Tool::Text | Tool::Crop => unreachable!("these tools do not draw"),
         };
         self.selection = Some(Selection::Mark(id));
         self.gesture = Some(ActiveGesture::Mark {
@@ -181,7 +205,10 @@ impl Editor {
         let Some(active) = self.gesture.take() else {
             return;
         };
-        if matches!(active, ActiveGesture::Marquee { .. }) {
+        if matches!(
+            active,
+            ActiveGesture::Marquee { .. } | ActiveGesture::Crop { .. }
+        ) {
             return;
         }
         if let ActiveGesture::Mark {
@@ -207,7 +234,10 @@ impl Editor {
         let Some(active) = self.gesture.take() else {
             return false;
         };
-        if !matches!(active, ActiveGesture::Marquee { .. }) {
+        if !matches!(
+            active,
+            ActiveGesture::Marquee { .. } | ActiveGesture::Crop { .. }
+        ) {
             self.history.cancel(&mut self.document);
             self.drop_stale_selection();
         }
@@ -223,6 +253,12 @@ impl Editor {
                 return;
             }
         }
+        let frame = self.document.frame();
+        if self.document.crop().is_some() && !frame.contains(point) {
+            self.selection = None;
+            self.clear_layer_selection_notice();
+            return;
+        }
 
         match self.tool {
             Tool::Select => {
@@ -236,7 +272,7 @@ impl Editor {
                     self.click_layer(point, ctx.input(release_modifiers), double);
                 }
             }
-            Tool::Draw => {}
+            Tool::Draw | Tool::Crop => {}
             Tool::Arrow | Tool::Outline | Tool::Filled => {
                 self.selection = self.hit_mark(ctx, point).map(Selection::Mark);
             }
@@ -249,7 +285,7 @@ impl Editor {
                 });
                 match hit_text {
                     Some(id) => self.edit_text(id),
-                    None => self.add_text(gesture::clamp_to_image(point, self.document.size())),
+                    None => self.add_text(gesture::clamp_to_frame(point, frame)),
                 }
             }
         }

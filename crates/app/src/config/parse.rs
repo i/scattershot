@@ -70,6 +70,7 @@ struct RawEditor {
     rectangle: Option<Spanned<String>>,
     filled: Option<Spanned<String>>,
     draw: Option<Spanned<String>>,
+    crop: Option<Spanned<String>>,
     guides: Option<Spanned<String>>,
     eyedropper: Option<Spanned<String>>,
     size_small: Option<Spanned<String>>,
@@ -177,13 +178,14 @@ impl RawEditor {
             ("rectangle", self.rectangle, &mut keys.rectangle),
             ("filled", self.filled, &mut keys.filled),
             ("draw", self.draw, &mut keys.draw),
+            ("crop", self.crop, &mut keys.crop),
             ("guides", self.guides, &mut keys.guides),
             ("eyedropper", self.eyedropper, &mut keys.eyedropper),
             ("size_small", self.size_small, small),
             ("size_medium", self.size_medium, medium),
             ("size_large", self.size_large, large),
         ];
-        let mut seen: [Option<(&str, Key, Range<usize>)>; 11] = Default::default();
+        let mut seen: [Option<(&str, Key, Range<usize>)>; 12] = Default::default();
         for (index, (action, input, key)) in actions.into_iter().enumerate() {
             let span = if let Some(input) = input {
                 let name = input.get_ref();

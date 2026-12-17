@@ -52,6 +52,10 @@ pub(super) enum ActiveGesture {
         anchor: Point,
         bounds: Rect,
     },
+    Crop {
+        anchor: Point,
+        bounds: Rect,
+    },
 }
 
 impl ActiveGesture {
@@ -66,10 +70,23 @@ impl ActiveGesture {
             Self::Mark { gesture, .. } => gesture.update(document, pointer, modifiers),
             Self::Layer(drag) => drag.update(document, pointer, modifiers.shift, snap_threshold),
             Self::Marquee { anchor, bounds } => {
-                *bounds = Rect::from_corners(*anchor, clamp_to_image(pointer, document.size()));
+                *bounds = Rect::from_corners(*anchor, clamp_to_frame(pointer, document.frame()));
+            }
+            Self::Crop { anchor, bounds } => {
+                *bounds = Rect::from_corners(
+                    *anchor,
+                    clamp_to_frame(pointer, document.frame()).rounded(),
+                );
             }
         }
     }
+}
+
+pub(super) fn clamp_to_frame(point: Point, frame: Rect) -> Point {
+    Point::new(
+        point.x.clamp(frame.min().x, frame.max().x),
+        point.y.clamp(frame.min().y, frame.max().y),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

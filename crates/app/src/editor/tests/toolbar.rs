@@ -30,7 +30,8 @@ fn remapped_keys_drive_the_editor_and_appear_on_the_toolbar() {
     settings.keys.arrow = Key::Q;
     settings.keys.guides = Key::J;
     settings.keys.select = Key::K;
-    settings.keys.brush_sizes[0] = Key::X;
+    settings.keys.crop = Key::B;
+    settings.keys.brush_sizes[0] = Key::C;
     let mut harness = harness_with_settings(Vec::new(), None, settings);
 
     harness.key_press(Key::A);
@@ -79,11 +80,17 @@ fn remapped_keys_drive_the_editor_and_appear_on_the_toolbar() {
         harness.get_by_label("M").accesskit_node().toggled(),
         Some(Toggled::True)
     );
-    harness.key_press(Key::X);
+    harness.key_press(Key::C);
     harness.run();
     let small = harness.get_by_label("S");
     assert_eq!(small.accesskit_node().toggled(), Some(Toggled::True));
-    assert_key_hint(&harness, small.rect(), "X");
+    assert_key_hint(&harness, small.rect(), "C");
+
+    harness.key_press(Key::B);
+    harness.run();
+    let crop = harness.get_by_role_and_label(Role::Button, "Crop");
+    assert_eq!(crop.accesskit_node().toggled(), Some(Toggled::True));
+    assert_key_hint(&harness, crop.rect(), "B");
 }
 
 #[test]
@@ -162,13 +169,14 @@ fn number_keys_resize_the_selected_stroke_and_choose_the_next_brush_size() {
 }
 
 #[test]
-fn the_eyedropper_and_brush_size_keys_leave_inline_text_entry_alone() {
+fn tool_and_brush_size_keys_leave_inline_text_entry_alone() {
     let mut harness = harness();
     harness.key_press(Key::T);
     harness.run();
     click(&mut harness, 100.0, 80.0);
     for (key, text) in [
         (Key::E, "e"),
+        (Key::C, "c"),
         (Key::Num1, "1"),
         (Key::Num2, "2"),
         (Key::Num3, "3"),
@@ -182,7 +190,7 @@ fn the_eyedropper_and_brush_size_keys_leave_inline_text_entry_alone() {
     let [mark] = harness.state().document.annotations() else {
         panic!("expected one text mark");
     };
-    assert!(matches!(&mark.shape, scattershot_core::Shape::Text { text, .. } if text == "e123"));
+    assert!(matches!(&mark.shape, scattershot_core::Shape::Text { text, .. } if text == "ec123"));
     assert_eq!(mark.style.size, harness.state().default_size);
 }
 

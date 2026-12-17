@@ -3,7 +3,7 @@ use scattershot_core::{Document, Layer, LayerEdit, LayerId, LayerKind, Point, Re
 
 use crate::config::CopyModifier;
 
-use super::gesture::{ActiveGesture, clamp_to_image};
+use super::gesture::{ActiveGesture, clamp_to_frame};
 use super::layer_drag::LayerDrag;
 use super::text_entry::{EntryTarget, TextEntry};
 use super::{Editor, Selection};
@@ -99,7 +99,7 @@ impl Editor {
                     .all_layers()
                     .any(|layer| layer.parent == Some(id))
             }) else {
-                let anchor = clamp_to_image(press, self.document.size());
+                let anchor = clamp_to_frame(press, self.document.frame());
                 return Some(ActiveGesture::Marquee {
                     anchor,
                     bounds: Rect::from_corners(anchor, anchor),

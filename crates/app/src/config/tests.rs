@@ -26,6 +26,7 @@ fn omitted_settings_preserve_the_standard_shortcuts_and_use_a_home_relative_save
     assert_eq!(config.capture, vec![DEFAULT_HOTKEY.parse().unwrap()]);
     assert!(!config.take_over_macos_shortcuts);
     assert_eq!(config.editor.keys.arrow, Key::A);
+    assert_eq!(config.editor.keys.crop, Key::C);
     assert_eq!(config.editor.keys.guides, Key::G);
     assert_eq!(config.editor.keys.eyedropper, Key::E);
     assert_eq!(
@@ -93,6 +94,7 @@ fn invalid_settings_name_the_file_line_and_problem() {
     for (text, line, parts) in [
         ("[shortcuts]\ncaputre = 'x'", 2, &["caputre"][..]),
         ("[shortcuts.editor]\narrow = 'v'", 2, &["arrow", "select"]),
+        ("[shortcuts.editor]\narrow = 'c'", 2, &["arrow", "crop"]),
         (
             "[shortcuts.editor]\nsize_small = 'e'",
             2,
@@ -184,7 +186,13 @@ fn the_template_parses_to_the_defaults_with_or_without_comments() {
     let values = toml::from_str::<toml::Table>(&uncommented).unwrap();
     assert_eq!(values["shortcuts"].as_table().unwrap().len(), 3);
     let editor = values["shortcuts"]["editor"].as_table().unwrap();
-    for key in ["eyedropper", "size_small", "size_medium", "size_large"] {
+    for key in [
+        "crop",
+        "eyedropper",
+        "size_small",
+        "size_medium",
+        "size_large",
+    ] {
         assert!(editor.contains_key(key), "missing {key} in the template");
     }
     assert_eq!(values["capture"].as_table().unwrap().len(), 1);

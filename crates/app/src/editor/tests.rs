@@ -1,3 +1,4 @@
+mod crop;
 mod guides;
 mod layers;
 mod retype;

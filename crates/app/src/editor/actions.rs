@@ -22,7 +22,7 @@ impl Editor {
             return;
         }
         self.finish_pending();
-        if matches!(self.selection, Some(Selection::Layers(_))) {
+        if tool == Tool::Crop || matches!(self.selection, Some(Selection::Layers(_))) {
             self.selection = None;
             self.clear_layer_selection_notice();
         }

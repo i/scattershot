@@ -85,6 +85,10 @@ Draw arrows, text, boxes, ovals, and scribbles to point at things. They go on th
 
 On macOS, press **E** or click the eyedropper next to the color swatch to sample a color anywhere on screen.
 
+### Cropping
+
+Press **C** or click **Crop**, then drag around the area to keep. Release to crop the image or press **Esc** before releasing to cancel. The crop applies to both panels of a before-and-after export. Use **⌘Z** to undo it.
+
 ## Keyboard shortcuts
 
 | Key | What it does |
@@ -95,6 +99,7 @@ On macOS, press **E** or click the eyedropper next to the color swatch to sample
 | `R` | Box or oval outline |
 | `F` | Filled box or oval |
 | `D` | Draw |
+| `C` | Crop |
 | `E` | Sample a color from the screen (macOS) |
 | `1` / `2` / `3` | Small / medium / large brush size |
 | `G` | Guides on or off |

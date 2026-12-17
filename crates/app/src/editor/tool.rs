@@ -10,16 +10,18 @@ pub(super) enum Tool {
     Outline,
     Filled,
     Draw,
+    Crop,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 6] = [
+    pub const ALL: [Tool; 7] = [
         Tool::Select,
         Tool::Text,
         Tool::Arrow,
         Tool::Outline,
         Tool::Filled,
         Tool::Draw,
+        Tool::Crop,
     ];
 
     pub fn label(self) -> &'static str {
@@ -30,6 +32,7 @@ impl Tool {
             Tool::Outline => "Outline shape",
             Tool::Filled => "Filled shape",
             Tool::Draw => "Draw",
+            Tool::Crop => "Crop",
         }
     }
 
@@ -41,6 +44,7 @@ impl Tool {
             Tool::Outline => keys.rectangle,
             Tool::Filled => keys.filled,
             Tool::Draw => keys.draw,
+            Tool::Crop => keys.crop,
         }
     }
 
@@ -48,7 +52,9 @@ impl Tool {
         match self {
             Tool::Select => CursorIcon::Default,
             Tool::Text => CursorIcon::Text,
-            Tool::Arrow | Tool::Outline | Tool::Filled | Tool::Draw => CursorIcon::Crosshair,
+            Tool::Arrow | Tool::Outline | Tool::Filled | Tool::Draw | Tool::Crop => {
+                CursorIcon::Crosshair
+            }
         }
     }
 }

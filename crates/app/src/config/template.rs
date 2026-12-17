@@ -38,6 +38,9 @@ pub(super) fn template() -> String {
 # Draw a freehand stroke.
 # draw = "{draw}"
 
+# Crop the screenshot.
+# crop = "{crop}"
+
 # Toggle snapping and alignment guides.
 # guides = "{guides}"
 
@@ -69,6 +72,7 @@ pub(super) fn template() -> String {
         rectangle = key(keys.rectangle),
         filled = key(keys.filled),
         draw = key(keys.draw),
+        crop = key(keys.crop),
         guides = key(keys.guides),
         eyedropper = key(keys.eyedropper),
         size_small = key(keys.brush_sizes[0]),

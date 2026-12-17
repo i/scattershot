@@ -18,7 +18,9 @@ pub fn prompt_markdown(spec: &Spec, saved: Option<&SavedFiles<'_>>) -> String {
         (false, false) => " on the attached screenshot",
         (false, true) => " on the attached before/after screenshot",
     };
-    let coordinate_space = if has_changes {
+    let coordinate_space = if image.crop.is_some() {
+        "original screenshot"
+    } else if has_changes {
         "original screenshot, in both halves; marks are drawn on the after half"
     } else if saved.is_some() {
         "screenshot"
@@ -29,6 +31,22 @@ pub fn prompt_markdown(spec: &Spec, saved: Option<&SavedFiles<'_>>) -> String {
         "UI feedback from Scattershot{attachment}. Coordinates are pixels in the {}x{} {coordinate_space}.\n",
         image.width, image.height,
     );
+    if let Some(crop) = image.crop {
+        writeln!(
+            out,
+            "The {} shows a {}x{} crop starting at ({}, {}) in that screenshot.",
+            if has_changes {
+                "before/after comparison"
+            } else {
+                "image"
+            },
+            crop.width,
+            crop.height,
+            crop.x,
+            crop.y,
+        )
+        .expect("writing to a String cannot fail");
+    }
     if let Some(files) = saved {
         writeln!(
             out,

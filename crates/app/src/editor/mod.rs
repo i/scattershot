@@ -110,7 +110,7 @@ impl Editor {
     pub fn new(screenshot: Screenshot, settings: EditorSettings) -> Self {
         let document = Document::new(screenshot.width, screenshot.height);
         let default_size = Style::default_size(document.size());
-        let viewport = Viewport::new(document.size());
+        let viewport = Viewport::new(document.frame());
         Self {
             screenshot: Arc::new(screenshot),
             detection: Detection::NotStarted,
@@ -215,10 +215,11 @@ impl Editor {
         // run under it.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if let Some(zoom) = self.viewport.zoom_percent(ui.ctx().pixels_per_point()) {
+                let frame = self.document.frame();
                 ui.weak(format!(
                     "{} x {} px   {zoom:.0}%",
-                    self.document.width(),
-                    self.document.height()
+                    frame.width(),
+                    frame.height()
                 ));
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -228,6 +229,10 @@ impl Editor {
                 // The inline field has no room for its own instructions.
                 if let Some(entry) = &self.text_entry {
                     message(entry.hint());
+                    return;
+                }
+                if self.tool == Tool::Crop {
+                    message("Drag to crop · Esc to cancel");
                     return;
                 }
                 let lock_reason = (self.status != layers::OVERLAPPING_SELECTION)
@@ -262,9 +267,14 @@ impl Editor {
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), sense);
         response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, "Screenshot"));
         let ctx = ui.ctx();
-        self.viewport.layout(rect, ctx.pixels_per_point());
+        let frame = self.document.frame();
+        self.viewport.layout(rect, ctx.pixels_per_point(), frame);
         self.viewport.navigate(ui, &response);
         self.handle_pointer(ctx, &response);
+        let cropped = self.document.frame();
+        if cropped != frame {
+            self.viewport.layout(rect, ctx.pixels_per_point(), cropped);
+        }
         let hover = response
             .hover_pos()
             .map(|pointer| self.viewport.view().to_image(pointer));

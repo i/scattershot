@@ -230,6 +230,7 @@ fn tool_button(ui: &mut Ui, tool: Tool, key: Key, selected: bool) -> Response {
         Tool::Arrow => (icon::ARROW_UP_RIGHT, None),
         Tool::Outline | Tool::Filled => (icon::SQUARE, Some(icon::CIRCLE)),
         Tool::Draw => (icon::PENCIL_SIMPLE, None),
+        Tool::Crop => (icon::CROP, None),
     };
     if let Some(second) = second {
         let font = icon_font(11.0, tool == Tool::Filled);

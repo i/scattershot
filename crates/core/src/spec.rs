@@ -13,6 +13,8 @@ pub struct Spec {
 pub struct ImageSpec {
     pub width: u32,
     pub height: u32,
+    /// The exported frame, in original screenshot pixels, if cropped.
+    pub crop: Option<PixelRect>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -78,7 +80,11 @@ impl Spec {
     pub fn new(document: &Document) -> Self {
         let mut text = Vec::new();
         let mut marks = Vec::new();
+        let crop = document.crop();
         for annotation in document.annotations() {
+            if crop.is_some_and(|frame| !mark_in_frame(annotation, frame)) {
+                continue;
+            }
             match &annotation.shape {
                 Shape::Arrow { from, to } => marks.push(MarkSpec::Arrow {
                     from: (*from).into(),
@@ -109,7 +115,7 @@ impl Spec {
             }
         }
 
-        let changes: Vec<_> = document.changes().collect();
+        let changes: Vec<_> = document.framed_changes().collect();
         let label_of = |id| {
             changes
                 .iter()
@@ -163,12 +169,36 @@ impl Spec {
             image: ImageSpec {
                 width: document.width(),
                 height: document.height(),
+                crop: crop.map(Into::into),
             },
             text,
             changes,
             marks,
         }
     }
+}
+
+fn mark_in_frame(mark: &crate::Annotation, frame: Rect) -> bool {
+    let (bounds, margin) = match &mark.shape {
+        Shape::Arrow { from, to } => {
+            let arrow = crate::arrow_geometry(*from, *to, &mark.style);
+            let [tip, left, right] = arrow.head;
+            (
+                Rect::enclosing(&[*from, tip, left, right]),
+                mark.style.size / 2.0,
+            )
+        }
+        Shape::Rect { rect, filled } | Shape::Ellipse { rect, filled } => (
+            Some(*rect),
+            if *filled { 0.0 } else { mark.style.size / 2.0 },
+        ),
+        Shape::Stroke { points } => (Rect::enclosing(points), mark.style.size / 2.0),
+        Shape::Text { origin, .. } => {
+            let origin = crate::text_origin(*origin);
+            return frame.contains(origin) && origin.x < frame.max().x && origin.y < frame.max().y;
+        }
+    };
+    bounds.is_some_and(|bounds| frame.overlaps(bounds.expand(margin)))
 }
 
 impl From<Point> for PixelPoint {
@@ -237,6 +267,7 @@ mod tests {
                 image: ImageSpec {
                     width: 800,
                     height: 600,
+                    crop: None,
                 },
                 text: vec![TextSpec {
                     origin: PixelPoint { x: 7, y: 8 },

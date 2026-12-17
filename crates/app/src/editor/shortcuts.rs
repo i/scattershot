@@ -93,7 +93,7 @@ pub(super) fn handle(editor: &mut Editor, ui: &Ui) {
     }
 
     if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
-        && !editor.cancel_drag()
+        && (editor.tool == Tool::Crop || !editor.cancel_drag())
     {
         if editor.selection.is_some() {
             editor.selection = None;

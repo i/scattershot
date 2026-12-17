@@ -88,6 +88,14 @@ impl Editor {
             return;
         };
 
+        let pointer = pointer.or_else(|| {
+            let frame = self.document.crop()?;
+            Some(
+                frame
+                    .min()
+                    .translate(frame.width() / 2.0, frame.height() / 2.0),
+            )
+        });
         let offset = match pointer {
             Some(at) => at.translate(
                 -bounds.min().x - bounds.width() / 2.0,

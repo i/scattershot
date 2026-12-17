@@ -1,5 +1,5 @@
 use scattershot_core::{Color, Document, Point, Rect, change_label};
-use tiny_skia::{PathBuilder, Pixmap, Stroke, StrokeDash, Transform};
+use tiny_skia::{IntRect, PathBuilder, Pixmap, Stroke, StrokeDash, Transform};
 
 use crate::composite::stamp;
 use crate::layers::{after_stamps, draw_stamps, split_top_marks};
@@ -13,16 +13,26 @@ const GUTTER: u32 = 12;
 
 const HEADING_HEIGHT: u32 = 24;
 
-/// Without layer edits, preserves the original annotated export. With edits,
-/// shows the original beside the edited screenshot with matching change
-/// chips. The user's marks go on the after panel, where the editor showed
-/// them, and over the chips so a chip never hides what the user wrote.
+/// Exports the visible frame. With visible layer edits, shows before and after
+/// panels with matching change chips. The top marks go over the after chips.
 pub fn output(document: &Document, rgba: &[u8]) -> Pixmap {
-    if document.changes().next().is_none() {
-        return crate::composite(document, rgba);
-    }
     let image = Screenshot::new(document.width(), document.height(), rgba);
-    let mut before = image.pixmap();
+    let frame = document.frame();
+    let origin = frame.min();
+    let (width, height) = crate::pixels::size(frame);
+    let mut changes = document.framed_changes().peekable();
+    if changes.peek().is_none() {
+        if document.changes().next().is_none() {
+            if document.annotations().is_empty() {
+                return image.crop(origin.x as u32, origin.y as u32, width, height);
+            }
+            return crop_panel(crate::composite(document, rgba), document.crop());
+        }
+        let rendered = crate::layers::render_stamps(document, rgba, &after_stamps(document));
+        return crop_panel(rendered, document.crop());
+    }
+    let mut before = image.crop(origin.x as u32, origin.y as u32, width, height);
+    let before_frame = frame.translate(-origin.x, -origin.y);
     let stamps = after_stamps(document);
     let (under, top) = split_top_marks(&stamps);
     let mut after = image.pixmap();
@@ -32,19 +42,40 @@ pub fn output(document: &Document, rgba: &[u8]) -> Pixmap {
         dash: StrokeDash::new(vec![5.0, 3.0], 0.0),
         ..Stroke::default()
     };
-    for (index, (layer, edit)) in document.changes().enumerate() {
+    for (index, (layer, edit)) in changes.enumerate() {
         let chip = label(&change_label(index), 12.0, Color::WHITE, CHANGE_COLOR)
             .expect("change labels are nonblank and fit in a chip");
-        mark(&mut before, layer.source, &chip, &dash);
-        if !edit.removed {
-            mark(&mut after, edit.target, &chip, &dash);
+        if frame.overlaps(layer.source) {
+            mark(
+                &mut before,
+                layer.source.translate(-origin.x, -origin.y),
+                before_frame,
+                &chip,
+                &dash,
+            );
+        }
+        if !edit.removed && frame.overlaps(edit.target) {
+            mark(&mut after, edit.target, frame, &chip, &dash);
         }
     }
     draw_stamps(&mut after, image, top);
-    compare(&before, &after)
+    compare(&before, &crop_panel(after, document.crop()))
 }
 
-fn mark(panel: &mut Pixmap, rect: Rect, chip: &Pixmap, dash: &Stroke) {
+fn crop_panel(panel: Pixmap, crop: Option<Rect>) -> Pixmap {
+    let Some(crop) = crop else {
+        return panel;
+    };
+    let origin = crop.min();
+    let (width, height) = crate::pixels::size(crop);
+    let bounds = IntRect::from_xywh(origin.x as i32, origin.y as i32, width, height)
+        .expect("the crop is a positive rectangle");
+    panel
+        .clone_rect(bounds)
+        .expect("the crop is inside the panel")
+}
+
+fn mark(panel: &mut Pixmap, rect: Rect, frame: Rect, chip: &Pixmap, dash: &Stroke) {
     let min = rect.min();
     let max = rect.max();
     // Keep the outline visible even on layers touching the screenshot edge.
@@ -59,18 +90,18 @@ fn mark(panel: &mut Pixmap, rect: Rect, chip: &Pixmap, dash: &Stroke) {
         Transform::identity(),
         None,
     );
-    let x = min
-        .x
-        .clamp(0.0, panel.width().saturating_sub(chip.width()) as f32);
+    let first = frame.min();
+    let last_x = (frame.max().x - chip.width() as f32).max(first.x);
+    let last_y = (frame.max().y - chip.height() as f32).max(first.y);
+    let x = min.x.clamp(first.x, last_x);
     let above = min.y - chip.height() as f32 - 2.0;
     let below = max.y + 2.0;
-    let last_y = panel.height().saturating_sub(chip.height()) as f32;
-    let y = if above >= 0.0 {
+    let y = if above >= first.y {
         above.min(last_y)
     } else if below <= last_y {
-        below.max(0.0)
+        below.max(first.y)
     } else {
-        min.y.clamp(0.0, last_y)
+        min.y.clamp(first.y, last_y)
     };
     stamp(panel, chip, Point::new(x, y));
 }

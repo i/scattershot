@@ -1,5 +1,5 @@
 use egui::{Pos2, Rect, Response, Ui, Vec2, vec2};
-use scattershot_core::{Point, Size};
+use scattershot_core::{Point, Rect as ImageRect};
 
 pub(crate) const FIT_MARGIN: f32 = 36.0;
 
@@ -14,7 +14,7 @@ const MIN_SCALE: f32 = 0.02;
 const MAX_SCALE: f32 = 32.0;
 
 pub(super) struct Viewport {
-    image: Size,
+    image: ImageRect,
     view: Option<View>,
     /// Follow the window size until the user zooms or pans.
     fitted: bool,
@@ -22,7 +22,7 @@ pub(super) struct Viewport {
 }
 
 impl Viewport {
-    pub fn new(image: Size) -> Self {
+    pub fn new(image: ImageRect) -> Self {
         Self {
             image,
             view: None,
@@ -31,9 +31,13 @@ impl Viewport {
         }
     }
 
-    pub fn layout(&mut self, rect: Rect, pixels_per_point: f32) {
+    pub fn layout(&mut self, rect: Rect, pixels_per_point: f32, image: ImageRect) {
+        if self.image != image {
+            self.image = image;
+            self.refit();
+        }
         if self.view.is_none() || (self.fitted && rect != self.canvas_rect) {
-            self.view = Some(View::fit(self.image, rect, pixels_per_point));
+            self.view = Some(View::fit(image, rect, pixels_per_point));
         } else if let Some(view) = &mut self.view {
             // The window can move to a display with a different scale.
             view.pixels_per_point = pixels_per_point;
@@ -75,9 +79,7 @@ impl Viewport {
             return None;
         }
         let pixel = self.view?.to_image(pointer);
-        ((0.0..=self.image.width).contains(&pixel.x)
-            && (0.0..=self.image.height).contains(&pixel.y))
-        .then_some(pixel)
+        self.image.contains(pixel).then_some(pixel)
     }
 
     pub fn view(&self) -> View {
@@ -104,13 +106,13 @@ pub(super) struct View {
 impl View {
     /// The whole image centered in `canvas`, magnified to at most one image
     /// pixel per physical pixel, so a screenshot never opens blurrier than it is.
-    fn fit(image: Size, canvas: Rect, pixels_per_point: f32) -> Self {
-        let image_px = vec2(image.width, image.height);
+    fn fit(image: ImageRect, canvas: Rect, pixels_per_point: f32) -> Self {
+        let image_px = vec2(image.width(), image.height());
         let scale = fit_ratio(image_px / pixels_per_point, canvas.size()) / pixels_per_point;
         let size = image_px * scale;
         Self {
             scale,
-            origin: canvas.center() - size / 2.0,
+            origin: canvas.center() - size / 2.0 - vec2(image.min().x, image.min().y) * scale,
             pixels_per_point,
         }
     }
@@ -153,7 +155,7 @@ impl View {
 #[cfg(test)]
 mod tests {
     use egui::{Rect, pos2, vec2};
-    use scattershot_core::{Point, Size};
+    use scattershot_core::{Point, Rect as ImageRect};
 
     use super::View;
 
@@ -166,7 +168,8 @@ mod tests {
     fn a_fitted_image_starts_on_a_whole_physical_pixel() {
         // Centering 801 x 401 pixels at 2x in this canvas lands on a quarter point.
         let canvas = Rect::from_min_size(pos2(0.0, 30.25), vec2(600.0, 500.0));
-        let view = View::fit(Size::new(801.0, 401.0), canvas, 2.0);
+        let image = ImageRect::from_corners(Point::default(), Point::new(801.0, 401.0));
+        let view = View::fit(image, canvas, 2.0);
 
         assert!(is_whole_physical_pixel(
             view.to_screen(Point::new(0.0, 0.0)),
@@ -177,7 +180,8 @@ mod tests {
     #[test]
     fn slow_pans_accumulate_and_stay_on_whole_physical_pixels() {
         let canvas = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0));
-        let mut view = View::fit(Size::new(800.0, 400.0), canvas, 2.0);
+        let image = ImageRect::from_corners(Point::default(), Point::new(800.0, 400.0));
+        let mut view = View::fit(image, canvas, 2.0);
         let start = view.to_screen(Point::new(0.0, 0.0));
         for _ in 0..5 {
             view.origin.x += 0.2;

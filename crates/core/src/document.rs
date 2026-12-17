@@ -10,6 +10,7 @@ use crate::{Annotation, AnnotationId, Layer, LayerEdit, LayerId, Rect, Shape, Si
 pub struct Document {
     width: u32,
     height: u32,
+    crop: Option<Rect>,
     /// In creation order, so `AnnotationId`s ascend and can be binary-searched.
     annotations: Vec<Annotation>,
     next_id: u64,
@@ -33,6 +34,7 @@ enum Entry {
 /// detected once and never change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
+    crop: Option<Rect>,
     annotations: Vec<Annotation>,
     copies: Vec<Layer>,
     edits: BTreeMap<LayerId, LayerEdit>,
@@ -44,6 +46,7 @@ impl Document {
         Self {
             width,
             height,
+            crop: None,
             annotations: Vec::new(),
             next_id: 1,
             layers: Vec::new(),
@@ -64,6 +67,32 @@ impl Document {
 
     pub fn size(&self) -> Size {
         Size::new(self.width as f32, self.height as f32)
+    }
+
+    pub fn crop(&self) -> Option<Rect> {
+        self.crop
+    }
+
+    /// The visible frame in original screenshot pixels.
+    pub fn frame(&self) -> Rect {
+        self.crop.unwrap_or_else(|| self.image_bounds())
+    }
+
+    /// Sets the visible frame without moving or deleting anything in the screenshot.
+    pub fn set_crop(&mut self, frame: Rect) {
+        let image = self.image_bounds();
+        assert!(
+            frame == frame.rounded()
+                && image.contains_rect(frame)
+                && frame.width() > 0.0
+                && frame.height() > 0.0,
+            "a crop must contain whole pixels inside the screenshot"
+        );
+        self.crop = (frame != image).then_some(frame);
+    }
+
+    fn image_bounds(&self) -> Rect {
+        Rect::from_origin_size(crate::Point::default(), self.size())
     }
 
     /// In creation order. Visual order is `stacked_marks`.
@@ -169,6 +198,7 @@ impl Document {
 
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
+            crop: self.crop,
             annotations: self.annotations.clone(),
             copies: self.copies.clone(),
             edits: self.edits.clone(),
@@ -179,6 +209,7 @@ impl Document {
     /// Swaps in an earlier state, as undo and redo do. The id counters are
     /// kept, so an id handed out after the swap is still new.
     pub fn restore(&mut self, snapshot: Snapshot) {
+        self.crop = snapshot.crop;
         self.annotations = snapshot.annotations;
         self.copies = snapshot.copies;
         self.edits = snapshot.edits;
@@ -187,7 +218,8 @@ impl Document {
 
     /// Whether the document is in the state `snapshot` recorded.
     pub fn is_at(&self, snapshot: &Snapshot) -> bool {
-        self.annotations == snapshot.annotations
+        self.crop == snapshot.crop
+            && self.annotations == snapshot.annotations
             && self.copies == snapshot.copies
             && self.edits == snapshot.edits
             && self.stack == snapshot.stack
@@ -415,6 +447,16 @@ impl Document {
     pub fn changes(&self) -> impl Iterator<Item = (&Layer, &LayerEdit)> {
         self.edits()
             .filter(|(layer, edit)| self.is_change(layer, edit))
+    }
+
+    /// Changes with a visible source or destination in the exported frame,
+    /// in the same order as the comparison chips and written feedback.
+    pub fn framed_changes(&self) -> impl Iterator<Item = (&Layer, &LayerEdit)> {
+        self.changes().filter(|(layer, edit)| {
+            self.crop.is_none_or(|frame| {
+                frame.overlaps(layer.source) || (!edit.removed && frame.overlaps(edit.target))
+            })
+        })
     }
 
     /// Whether `edit` changes `layer` by itself, not only by riding along.
